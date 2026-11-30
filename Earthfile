@@ -154,8 +154,9 @@ ARG AUTO_ENROLL_SECUREBOOT_KEYS=false
 ARG UKI_BRING_YOUR_OWN_KEYS=false
 # When UKI_BRING_YOUR_OWN_KEYS=true, set false to skip merging Spectro extension cert into db
 ARG ENROLL_SPECTRO_EXTENSION_CERT=true
-# OCI image (scratch) with palette-sysext-cert.pem; merged into UEFI db during +uki-genkey
-ARG SPECTRO_EXTENSION_CERT_IMAGE=us-east1-docker.pkg.dev/spectro-images/dev/arun/sysext/palette-sysext-cert:latest
+# OCI image (scratch) with the system-extension signing CA
+# (/palette-sysext-cert.pem); merged into UEFI db during +uki-genkey
+ARG SPECTRO_EXTENSION_SIGNING_CA_IMAGE=us-docker.pkg.dev/palette-images/edge/kubernetes/palette-sysext-signing-ca:latest
 
 # palette-sysext OCI image containing the CLI binary + built-in extensions/ tree.
 # Consumed by +palette-sysext-bin and +build-signed-extensions.
@@ -664,7 +665,7 @@ download-sbctl:
 
 spectro-extension-cert:
     ARG ARCH
-    FROM --platform=linux/${ARCH} $SPECTRO_EXTENSION_CERT_IMAGE
+    FROM --platform=linux/${ARCH} $SPECTRO_EXTENSION_SIGNING_CA_IMAGE
     SAVE ARTIFACT /palette-sysext-cert.pem cert.pem
 
 spectro-extension-cert-esl:
