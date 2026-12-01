@@ -99,6 +99,8 @@ RUN --mount=type=bind,from=scc,source=/etc/zypp/credentials.d,target=/etc/zypp/c
           /etc/dracut.conf.d/02-elemental-setup-initramfs.conf \
           /etc/dracut.conf.d/50-elemental-initrd.conf; \
     /kairos-init -l debug -m "${MODEL}" -t "${TRUSTED_BOOT}" --version "${KAIROS_VERSION}"; \
+    zypper --non-interactive --gpg-auto-import-keys install -y \
+        apparmor-parser apparmor-profiles rsyslog logrotate; \
     zypper --non-interactive clean --all
 
 # Workaround for a kairos-agent v2.30.2 install-time mount-lifecycle bug:
