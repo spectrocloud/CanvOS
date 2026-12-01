@@ -20,7 +20,7 @@ ARG SPECTRO_LUET_REPO=us-docker.pkg.dev/palette-images/edge
 ARG KAIROS_BASE_IMAGE_URL=$SPECTRO_PUB_REPO/edge
 
 # Spectro Cloud and Kairos tags.
-ARG PE_VERSION=v4.10.17-rc.2
+ARG PE_VERSION=v4.10.18-rc.1
 ARG KAIROS_VERSION=v4.1.2
 # Version component of the base image tags produced by .github/workflows/base-images.yaml.
 # Those images are tagged with the kairos-init version, so this must track the
@@ -34,11 +34,11 @@ ARG BASE_IMAGE_URL=quay.io/kairos
 # (kairos-sdk v0.25.2). Kairos upstream: AuroraBoot#713, kairos-sdk#0.25.2.
 ARG AURORABOOT_VERSION=v0.26.2
 ARG AURORABOOT_IMAGE=quay.io/kairos/auroraboot:$AURORABOOT_VERSION
-ARG K3S_PROVIDER_VERSION=v4.10.8
+ARG K3S_PROVIDER_VERSION=v4.10.7
 ARG KUBEADM_PROVIDER_VERSION=v4.10.10
-ARG RKE2_PROVIDER_VERSION=v4.10.7
-ARG NODEADM_PROVIDER_VERSION=v4.10.4
-ARG CANONICAL_PROVIDER_VERSION=v4.10.5
+ARG RKE2_PROVIDER_VERSION=v4.10.6
+ARG NODEADM_PROVIDER_VERSION=v4.10.2
+ARG CANONICAL_PROVIDER_VERSION=v4.10.4
 
 # Variables used in the builds. Update for ADVANCED use cases only. Modify in .arg file or via CLI arguments.
 ARG OS_DISTRIBUTION
@@ -162,8 +162,9 @@ ARG AUTO_ENROLL_SECUREBOOT_KEYS=false
 ARG UKI_BRING_YOUR_OWN_KEYS=false
 # When UKI_BRING_YOUR_OWN_KEYS=true, set false to skip merging Spectro extension cert into db
 ARG ENROLL_SPECTRO_EXTENSION_CERT=true
-# OCI image (scratch) with palette-sysext-cert.pem; merged into UEFI db during +uki-genkey
-ARG SPECTRO_EXTENSION_CERT_IMAGE=us-east1-docker.pkg.dev/spectro-images/dev/arun/sysext/palette-sysext-cert:latest
+# OCI image (scratch) with the system-extension signing CA
+# (/palette-sysext-cert.pem); merged into UEFI db during +uki-genkey
+ARG SPECTRO_EXTENSION_SIGNING_CA_IMAGE=us-docker.pkg.dev/palette-images/edge/kubernetes/palette-sysext-signing-ca:latest
 
 # palette-sysext OCI image containing the CLI binary + built-in extensions/ tree.
 # Consumed by +palette-sysext-bin and +build-signed-extensions.
@@ -672,7 +673,7 @@ download-sbctl:
 
 spectro-extension-cert:
     ARG ARCH
-    FROM --platform=linux/${ARCH} $SPECTRO_EXTENSION_CERT_IMAGE
+    FROM --platform=linux/${ARCH} $SPECTRO_EXTENSION_SIGNING_CA_IMAGE
     SAVE ARTIFACT /palette-sysext-cert.pem cert.pem
 
 spectro-extension-cert-esl:
@@ -1117,8 +1118,16 @@ provider-image:
         RUN mkdir -p /opt/spectrocloud/bin && \
             curl -L https://github.com/k3s-io/kine/releases/download/v${KINE_VERSION}/kine-amd64 | install -m 755 /dev/stdin /opt/spectrocloud/bin/kine
 
-        # Ensure psql works ootb for the postgres user
-        RUN su postgres -c 'echo "export PERL5LIB=/usr/share/perl/5.34:/etc/perl:/usr/lib/x86_64-linux-gnu/perl5/5.34:/usr/share/perl5:/usr/lib/x86_64-linux-gnu/perl/5.34:/usr/lib/x86_64-linux-gnu/perl-base" > ~/.bash_profile'
+        # Ensure psql works ootb for the postgres user.
+        # postgresql-common >= 294 creates the postgres user via systemd-sysusers and
+        # relies on systemd-tmpfiles to create its home directory; tmpfiles only runs
+        # when systemd is PID 1, which is not the case in this build container. The
+        # home then falls to pg_createcluster and ends up root-owned, so the postgres
+        # user cannot write into it. Make sure the home exists and belongs to postgres
+        # before writing the profile (home path is taken from the passwd entry so this
+        # also covers openSUSE's /var/lib/pgsql).
+        RUN install -d -o postgres -g postgres -m 0755 "$(getent passwd postgres | cut -d: -f6)" && \
+            su postgres -c 'echo "export PERL5LIB=/usr/share/perl/5.34:/etc/perl:/usr/lib/x86_64-linux-gnu/perl5/5.34:/usr/share/perl5:/usr/lib/x86_64-linux-gnu/perl/5.34:/usr/lib/x86_64-linux-gnu/perl-base" > ~/.bash_profile'
 
         # Ensure psql waits for the network to be online
         RUN sed -i 's/After=network.target/After=network-online.target/' /lib/systemd/system/postgresql@.service

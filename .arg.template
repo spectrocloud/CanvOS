@@ -67,7 +67,7 @@ FORCE_INTERACTIVE_INSTALL=false
 # AUTO_ENROLL_SECUREBOOT_KEYS=false     # Set to true to automatically enroll certificates on devices in Setup Mode, useful for flashing devices without user interaction
 
 # UKI only: when UKI_BRING_YOUR_OWN_KEYS=true, controls whether the Palette
-# systemd-extension certificate (SPECTRO_EXTENSION_CERT_IMAGE) is merged into
+# systemd-extension certificate (SPECTRO_EXTENSION_SIGNING_CA_IMAGE) is merged into
 # the UEFI db during +uki-genkey. Leave true unless you don't want any external certificate int the db trust store. In that case, you have to
 # ENROLL_SPECTRO_EXTENSION_CERT=true
 
