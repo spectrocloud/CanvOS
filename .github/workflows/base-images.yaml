@@ -15,7 +15,7 @@ name: Build Kairos Base Images
 #
 # Tags come from the bake file, e.g.
 #   <registry>/kairos-ubuntu:24.04-core-amd64-generic-v4.7.0
-#   <registry>/kairos-hadron:v0.5.3-core-amd64-generic-v4.7.0-fips-uki
+#   <registry>/kairos-hadron:v0.7.1-core-amd64-generic-v4.7.0-fips-uki
 #
 # Every image is single-architecture; run once per arch.
 #
@@ -62,7 +62,7 @@ on:
         description: "Hadron version (must be listed in base-images/hadron/modules.json)"
         required: false
         type: string
-        default: "v0.5.3"
+        default: "v0.7.1"
       registry:
         description: "Registry prefix for the built images"
         required: false
