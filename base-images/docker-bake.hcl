@@ -98,7 +98,7 @@ variable "SAT_ORG"  { default = "" }
 variable "SAT_HOST" { default = "" }
 
 # Upstream Hadron release; must have an entry in hadron/modules.json.
-variable "HADRON_VERSION" { default = "v0.5.3" }
+variable "HADRON_VERSION" { default = "v0.7.1" }
 
 # Hadron release -> kernel modules, loaded from hadron/modules.json (pass it with
 # -f). Empty here so non-Hadron targets still resolve when the file is omitted.

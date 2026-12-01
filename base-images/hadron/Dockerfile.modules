@@ -1,4 +1,4 @@
-ARG HADRON_VERSION=v0.5.3
+ARG HADRON_VERSION=v0.7.1
 ARG JQ_VERSION=1.8.1
 # Kernel-coupled DRBD layer, pinned by digest. Deliberately no default: it must
 # match HADRON_VERSION's kernel. docker-bake.hcl resolves it from

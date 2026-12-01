@@ -48,11 +48,11 @@ entry on the `hadron-all` definition), instead of pulling it from the registry.
 
 ## Variables
 
-Set as environment variables (e.g. `HADRON_VERSION=v0.5.3 docker buildx bake …`).
+Set as environment variables (e.g. `HADRON_VERSION=v0.7.1 docker buildx bake …`).
 
 | Variable            | Default                                          | Meaning                                                                    |
 | ------------------- | ------------------------------------------------ | -------------------------------------------------------------------------- |
-| `HADRON_VERSION`    | `v0.5.3`                                         | Upstream Hadron release; must have an entry in `modules.json`              |
+| `HADRON_VERSION`    | `v0.7.1`                                         | Upstream Hadron release; must have an entry in `modules.json`              |
 | `ARCH`              | `amd64`                                          | Target architecture (`amd64` or `arm64`); one image per arch               |
 | `KAIROS_VERSION`    | `v4.7.0`                                         | Kairos release; also the kairos-init image tag                             |
 | `KAIROS_INIT_IMAGE` | `quay.io/kairos/kairos-init:${KAIROS_VERSION}`   | Override only to use a mirror                                              |
@@ -69,8 +69,8 @@ arm64 builder avoids emulating the modules compile).
 <REGISTRY>/hadron-modules:<HADRON_VERSION>-<ARCH>
 ```
 
-For example `kairos-hadron:v0.5.3-core-amd64-generic-v4.7.0-fips-uki` and
-`hadron-modules:v0.5.3-amd64`.
+For example `kairos-hadron:v0.7.1-core-amd64-generic-v4.7.0-fips-uki` and
+`hadron-modules:v0.7.1-amd64`.
 
 ## Kernel modules (`modules.json`)
 
@@ -84,12 +84,12 @@ exact module layer built for its kernel:
 {
   "HADRON_RELEASES": [
     {
-      "version": "v0.5.1",
+      "version": "v0.7.1",
       "modules": [
         {
           "name": "drbd",
-          "version": "v9.3.3",
-          "digest": "sha256:af4ca4349b08a3a23a734455f2901bdac0568701e9442bab93a0a8dbd41e3223"
+          "version": "v9.3.5",
+          "digest": "sha256:347d4a4748970bdf7fc3604fa07d6454eaf5cff877a1277637310a0d3034bc3e"
         }
       ]
     }

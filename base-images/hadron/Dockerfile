@@ -1,4 +1,4 @@
-ARG HADRON_VERSION=v0.5.3
+ARG HADRON_VERSION=v0.7.1
 # kairos-init is tagged with the Kairos version it installs.
 ARG KAIROS_VERSION=v4.7.0
 ARG KAIROS_INIT_IMAGE=quay.io/kairos/kairos-init:${KAIROS_VERSION}
