@@ -1583,6 +1583,20 @@ iso-image:
     END
     COPY overlay/files/ /
 
+    # PE-10109: AIDE audit-tool baseline tooling for the appliance. The
+    # creds-based FIPS/STIG base images are intermediates and do not carry the
+    # runtime; this stage installs it and builds the database below.
+    IF [ "$OS_DISTRIBUTION" = "ubuntu" ]
+        COPY ubuntu-fips/aide-baseline.sh /usr/libexec/aide-baseline
+        COPY ubuntu-fips/aide-baseline.service /usr/lib/systemd/system/aide-baseline.service
+        COPY cloudconfigs/85_aide_baseline.yaml /system/oem/85_aide_baseline.yaml
+        RUN chmod 0755 /usr/libexec/aide-baseline && \
+            mkdir -p /usr/lib/systemd/system/multi-user.target.wants && \
+            ln -sf ../aide-baseline.service /usr/lib/systemd/system/multi-user.target.wants/aide-baseline.service && \
+            install -d -m 0755 /usr/lib/aide && \
+            printf '%s\n' "PE_VERSION=${PE_VERSION}" "CUSTOM_TAG=${CUSTOM_TAG}" "KAIROS_VERSION=${KAIROS_VERSION}" > /usr/lib/aide/build-id
+    END
+
     IF [ "$IS_CLOUD_IMAGE" = "true" ]
         COPY cloud-images/workaround/grubmenu.cfg /etc/kairos/branding/grubmenu.cfg
         COPY cloud-images/workaround/custom-post-reset.yaml /system/oem/custom-post-reset.yaml
@@ -1634,6 +1648,17 @@ iso-image:
         && chmod 444 /etc/machine-id
 
     DO +DISTRUST_EMUDHRA
+
+    # PE-10109: rebuild the AIDE database last, after every package upgrade and
+    # file change this target (and the base image) makes, so the audit tools in
+    # the database are the ones that ship. The node rebuilds it again at first
+    # boot and after upgrades because /usr/local is COS_PERSISTENT and the
+    # running squashfs inodes/ctimes differ from build-container values.
+    IF [ "$OS_DISTRIBUTION" = "ubuntu" ]
+        RUN if [ -x /usr/libexec/aide-baseline ] && command -v aide >/dev/null 2>&1 && command -v auditd >/dev/null 2>&1; then \
+                /usr/libexec/aide-baseline --build; \
+            fi
+    END
 
     # Only push image if not building for MAAS (MAAS uses local image via --load)
     IF [ "$IS_MAAS" = "false" ]
