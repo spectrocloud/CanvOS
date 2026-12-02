@@ -1,0 +1,34 @@
+#cloud-config
+# PE-10109: an AIDE database lives on COS_PERSISTENT (/usr/local/lib/aide), so it
+# survives upgrades. Invalidate the stamp when the image is upgraded; the
+# aide-baseline.service one-shot then rebuilds it against the new image's audit
+# tools on the next boot. aide-baseline.sh also notices a database that is older
+# than /etc/kairos-release, so this hook is belt-and-braces.
+stages:
+  initramfs:
+    # Make `systemctl is-enabled` report the unit as enabled as well; the vendor
+    # wants symlink in /usr/lib already starts it, and the boot stage below is a
+    # belt-and-braces start. Enabling here is what Kairos's own OEM configs do
+    # for services they own.
+    - name: "Enable the AIDE baseline service"
+      only_service_manager: "systemd"
+      if: '[ -x /usr/libexec/aide-baseline ]'
+      systemctl:
+        enable:
+          - aide-baseline.service
+
+  after-upgrade:
+    - name: "Invalidate the AIDE baseline after an upgrade"
+      if: '[ -x /usr/libexec/aide-baseline ]'
+      commands:
+        - rm -f /usr/local/lib/aide/.baseline-id
+
+  boot:
+    # The unit is enabled in /usr/lib/systemd/system; starting it here as well
+    # makes it independent of enablement surviving an upgrade. start --no-block
+    # keeps this boot stage from waiting for a multi-minute AIDE init.
+    - name: "Schedule the AIDE baseline check"
+      only_service_manager: "systemd"
+      if: '[ -x /usr/libexec/aide-baseline ]'
+      commands:
+        - systemctl start --no-block aide-baseline.service 2>/dev/null || true
