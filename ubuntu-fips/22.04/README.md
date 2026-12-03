@@ -2,7 +2,7 @@
 
 - Edit `pro-attach-config.yaml` with your token
 - Run `bash build.sh [<base image>]`
-- Use the generated base image as input in installer generation with `earthly +iso`
+- Use the generated base image as input in installer generation with `./earthly.sh +iso`
 
 ### Build options (environment variables)
 

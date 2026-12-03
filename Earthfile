@@ -2,6 +2,15 @@ VERSION --arg-scope-and-set --shell-out-anywhere 0.6
 ARG TARGETOS
 ARG TARGETARCH
 
+# EarthBuild built-in args must be pre-declared before use. ${EARTH_PUSH:-false}
+# is set by `--push` and is used by the sysext signing target.
+ARG EARTH_PUSH
+
+# Docker-in-Docker image for the privileged targets (ISO, cloud image, raw disk
+# image and sysext signing). Kept on Alpine so the existing `apk add` steps in
+# those targets keep working. Override it to a mirror for air-gapped installs.
+ARG DIND_IMAGE=docker:29.10.1-dind-alpine3.24
+
 # Default image repositories used in the builds.
 ARG SPECTRO_PUB_REPO=us-docker.pkg.dev/palette-images
 ARG BUILDER_3RDPARTY_VERSION=4.8
@@ -59,14 +68,14 @@ ARG CIS_HARDENING=false
 # .arg (or pass --UBUNTU_PRO_ATTACH=true on the CLI), then run e.g.
 #   ./earthly.sh +iso
 # The wrapper prompts for the token without echoing it and forwards it as an
-# Earthly --secret, so the value never lands in .arg, in `docker history`,
+# EarthBuild --secret, so the value never lands in .arg, in `docker history`,
 # in build-arg metadata, in the build cache, or in shell history.
 # For non-interactive (CI) runs, export UBUNTU_PRO_KEY before invoking the
 # script and the prompt is skipped:
 #   read -rs UBUNTU_PRO_KEY && export UBUNTU_PRO_KEY
 #   ./earthly.sh +iso
-# Note: `earthly secret set ...` requires Earthly Cloud (earthly account login)
-# and is not available on a stock CLI install - use the earthly.sh flow above.
+# Note: the stock EarthBuild CLI has no `secret set` command; use the
+# earthly.sh flow above.
 ARG UBUNTU_PRO_ATTACH=false
 
 # DRBD version for Piraeus pack
@@ -620,7 +629,7 @@ build-iso:
 ### UKI targets
 ## Generate UKI keys
 #  Default Expiry 15 years
-## earthly +uki-genkey --MY_ORG="ACME Corp" --EXPIRATION_IN_DAYS=5475
+## ./earthly.sh +uki-genkey --MY_ORG="ACME Corp" --EXPIRATION_IN_DAYS=5475
 uki-genkey:
     ARG MY_ORG="ACME Corp"
     ARG EXPIRATION_IN_DAYS=5475
@@ -724,7 +733,7 @@ palette-sysext-bin:
 # target — `docker load` + `docker push` the tar into whatever registry the
 # fleet consumes, using whichever credentials that registry needs.
 build-signed-extensions:
-    FROM --allow-privileged earthly/dind:alpine-3.19-docker-25.0.5-r0
+    FROM --allow-privileged $DIND_IMAGE
     RUN apk add --no-cache bash jq
 
     ARG --required K8S_DISTRIBUTION
@@ -822,7 +831,7 @@ build-signed-extensions:
             DRY_RUN_ARG=""; [ "$DRY_RUN" = "true" ] && DRY_RUN_ARG="--dry-run"; \
             FORCE_ARG=""; [ "$FORCE" = "true" ] && FORCE_ARG="--force"; \
             PUSH_ARG=""; \
-            if [ "${EARTHLY_PUSH:-false}" = "true" ]; then \
+            if [ "${EARTH_PUSH:-false}" = "true" ]; then \
                 PUSH_ARG="--push"; \
                 # palette-sysext calls `docker push` inside WITH DOCKER's
                 # fresh dockerd — it has no auth by default. earthly.sh
@@ -858,7 +867,7 @@ build-signed-extensions:
             rm -f /root/.docker/config.json 2>/dev/null || true; \
             # When pushing, palette-sysext has already put the images in
             # the registry; skip the local docker-save tar step.
-            if [ "$DRY_RUN" != "true" ] && [ "${EARTHLY_PUSH:-false}" != "true" ]; then \
+            if [ "$DRY_RUN" != "true" ] && [ "${EARTH_PUSH:-false}" != "true" ]; then \
                 for report in /output/*.json; do \
                     [ -f "$report" ] || continue; \
                     for tag in $(jq -r '.archs[]? | select(.built == true) | .image // empty' "$report"); do \
@@ -967,7 +976,7 @@ secure-boot-dirs:
     RUN chmod 0644 /secure-boot/public-keys
     SAVE ARTIFACT --keep-ts /secure-boot AS LOCAL ./secure-boot
 
-# Used to create the provider images. The --K8S_VERSION will be passed in the earthly build.
+# Used to create the provider images. The --K8S_VERSION will be passed in the EarthBuild build.
 provider-image:
     FROM --platform=linux/${ARCH} +base-image
     # added PROVIDER_K8S_VERSION to fix missing image in ghcr.io/kairos-io/provider-*
@@ -1645,7 +1654,7 @@ iso-image:
 cloud-image:
     ARG IS_CLOUD_IMAGE=true
 
-    FROM --allow-privileged earthly/dind:alpine-3.19-docker-25.0.5-r0
+    FROM --allow-privileged $DIND_IMAGE
     # Copy the config file first if it exists
     COPY --if-exists +validate-user-data/user-data /config.yaml
     # Copy content partition script
@@ -1769,7 +1778,7 @@ iso-disk-image:
 # Generate just the Kairos raw image from the iso-image
 # This target converts the installer image to a raw disk image using auroraboot
 kairos-raw-image:
-    FROM --platform=linux/amd64 --allow-privileged earthly/dind:alpine-3.19-docker-25.0.5-r0
+    FROM --platform=linux/amd64 --allow-privileged $DIND_IMAGE
     
     # Copy user-data if it exists (for embedded userdata in MAAS builds)
     COPY --if-exists +validate-user-data/user-data /workdir/user-data

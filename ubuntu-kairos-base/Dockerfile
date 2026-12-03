@@ -1,4 +1,4 @@
-# This file is auto-generated with the command: earthly +kairos-dockerfile --FAMILY=ubuntu
+# This file is auto-generated with the command: earth +kairos-dockerfile --FAMILY=ubuntu
 ###############################################################
 ####                           ARGS                        ####
 ###############################################################
