@@ -35,7 +35,7 @@ The bundled `fix.sh` carries two kinds of **jammy-aligned** changes:
 
 Regenerating `fix.sh` from **oscap** drops both the comments and the dockerenv alignment — re-apply them or keep a patch.
 
-Use the generated base image as input in installer generation with `earthly +iso`.
+Use the generated base image as input in installer generation with `./earthly.sh +iso`.
 
 The system does not enable FIPS by default in kernel space.
 

@@ -2,7 +2,7 @@
 
 CanvOS is designed to leverage the Spectro Cloud Edge Forge architecture to build edge artifacts. These artifacts can then be used by Palette for building edge clusters with little to no touch by end users.
 
-With CanvOS, we leverage Earthly to build all of the artifacts required for edge deployments. From the installer iso to the Kubernetes Provider images, CanvOS makes it simple for you to build the images customized to your needs.
+With CanvOS, we leverage EarthBuild (the community-maintained fork of Earthly) to build all of the artifacts required for edge deployments. From the installer iso to the Kubernetes Provider images, CanvOS makes it simple for you to build the images customized to your needs.
 
 The base image definitions reside in the Earthfile located in this repo. This defines all of the elements that are required for building the artifacts that can be used by Palette for edge deployments. If customized packages need to be added, simply add the `RUN`/`COPY`/`ADD` instructions to the Dockerfile as you would for any Docker image, and they will be included in the build process and output artifacts. If your customization needs a custom Docker build argument (`ARG`), see [Custom Docker Build Arguments](#custom-docker-build-arguments) — plain `ARG`s do not receive values from `.arg` automatically. For a quickstart tutorial see the Knowledgebase section of the Spectro Cloud Docs. There you will find a quickstart tutorial for building your first CanvOS artifacts.
 
@@ -34,7 +34,7 @@ For advanced use cases, there may be a need to add additional packages not inclu
 
 If a Dockerfile customization needs a build-time value that varies per build — for example a brand identifier or a DHCP vendor class used to produce different images from one Dockerfile — declare a custom `ARG` in `./Dockerfile` and supply its value from `.arg` using the `CUSTOM_ARG_` prefix.
 
-> **Why the prefix is required.** The Earthfile's `base-image` target forwards only a fixed `--build-arg` list into your Dockerfile (`BASE`, `OS_*`, proxies, `DRBD_VERSION`), and Earthly's `FROM DOCKERFILE` cannot forward build arguments dynamically. A plain `NAME=value` in `.arg` therefore never reaches your Dockerfile — the `ARG` silently keeps its default. The `earthly.sh` wrapper bridges this gap for `CUSTOM_ARG_*` entries by injecting the value into the matching `ARG` line before the build runs. The upstream Earthfile is never modified.
+> **Why the prefix is required.** The Earthfile's `base-image` target forwards only a fixed `--build-arg` list into your Dockerfile (`BASE`, `OS_*`, proxies, `DRBD_VERSION`), and EarthBuild's `FROM DOCKERFILE` cannot forward build arguments dynamically. A plain `NAME=value` in `.arg` therefore never reaches your Dockerfile — the `ARG` silently keeps its default. The `earthly.sh` wrapper bridges this gap for `CUSTOM_ARG_*` entries by injecting the value into the matching `ARG` line before the build runs. The upstream Earthfile is never modified.
 
 **Usage**
 
@@ -347,7 +347,7 @@ the trust chain.
 ./earthly.sh --push +build-signed-extensions
 ```
 
-When Earthly's `--push` flag is passed, the target forwards `--push` to
+When EarthBuild's `--push` flag is passed, the target forwards `--push` to
 palette-sysext and skips the local `docker save` step. `earthly.sh` also
 auto-forwards `~/.docker/config.json` as the `DOCKER_AUTH_CONFIG` secret so
 palette-sysext's nested `docker push` inside `WITH DOCKER` can authenticate
@@ -362,7 +362,7 @@ inside BuildKit, so 0600 root-owned files (as produced by
 
 **Security note.** This target only writes a local artifact
 (`SAVE ARTIFACT … AS LOCAL`); it never pushes an image, so the key stays
-in your local Earthly cache. If you later add `SAVE IMAGE --push` to this
+in your local EarthBuild build cache. If you later add `SAVE IMAGE --push` to this
 target, the key **will** be visible in the pushed image via
 `docker history` — split into a separate publish stage that does not COPY
 the key first.
@@ -390,7 +390,7 @@ passes through unchanged.
 
 The runtime pipeline inside the target is
 `docker buildx → auroraboot → systemd-repart --make-ddi=sysext`, all inside
-Earthly's `WITH DOCKER --allow-privileged` block.
+EarthBuild's `WITH DOCKER --allow-privileged` block.
 
 **Note on runtime consumption.** This target signs and packages the
 extension; it does not change how nodes discover them. Routing nodes to a
@@ -448,10 +448,10 @@ CanvOS can build Amazon Machine Images (AMIs) for AWS EC2 deployment. The build 
 Run the following command to build the AWS cloud image:
 
 ```shell
-earthly -P +aws-cloud-image --ARCH=amd64
+./earthly.sh +aws-cloud-image --ARCH=amd64
 ```
 
-The `-P` flag enables privileged mode (required for Docker-in-Docker operations).
+`earthly.sh` enables privileged mode automatically (required for Docker-in-Docker operations).
 
 #### Build Process
 
@@ -522,7 +522,7 @@ To build the RHEL 9 STIG FIPS installer image
 
 **Note**: For RHEL 9 STIG images, you must:
 1. First build the base image using `rhel-stig/build.sh.rhel9` (see `rhel-stig/README.md`)
-2. Tag and push the image to a Docker registry (Earthly cannot use local-only images)
+2. Tag and push the image to a Docker registry (EarthBuild cannot use local-only images)
 3. Use the full registry path in the `BASE_IMAGE` argument
 
 RHEL 9 STIG images require Red Hat subscription credentials and apply DISA STIG security hardening. Firewall rules must be configured at runtime for Palette cluster operations - see `rhel-stig/README.md` for firewall configuration details.
@@ -565,7 +565,7 @@ ttl.sh/ubuntu                                  k3s-1.25.2-v4.2.3-demo           
 ttl.sh/ubuntu                                  k3s-1.25.2-v4.2.3-demo_linux_amd64   f6e490f53971   17 hours ago   4.62GB
 ```
 
-Earthly is a multi-architecture build tool. In this example we are building images for AMD64 hardware which is reflected by the tags above. In the future we will support ARM64 builds and those tags will be included. We only need to push the image tag that DOES NOT have the architecture reference i.e `linux_amd64` in the above example.
+EarthBuild is a multi-architecture build tool. In this example we are building images for AMD64 hardware which is reflected by the tags above. In the future we will support ARM64 builds and those tags will be included. We only need to push the image tag that DOES NOT have the architecture reference i.e `linux_amd64` in the above example.
 
 11. The provider images are by default not pushed to a registry. You can push the images by using the `docker push` command and reference the created images.
 
@@ -754,8 +754,9 @@ KAIROS_BASE_IMAGE_URL=reg.xxx.com
 3. Make sure you have following images and your base image retagged to your repo
 
 ```shell
-gcr.io/spectro-images-public/earthly/earthly:v0.8.5 to reg.xxx.com/earthly/earthly:v0.8.5
-gcr.io/spectro-images-public/earthly/buildkitd:v0.8.5 to reg.xxx.com/earthly/buildkitd:v0.8.5
+earthbuild/earthbuild:v0.8.20 to reg.xxx.com/earthbuild/earthbuild:v0.8.20
+earthbuild/buildkitd:v0.8.20 to reg.xxx.com/earthbuild/buildkitd:v0.8.20
+docker:29.10.1-dind-alpine3.24 to reg.xxx.com/docker:29.10.1-dind-alpine3.24
 gcr.io/spectro-images-public/canvos/alpine-cert:v1.0.0 to reg.xxx.com/canvos/alpine-cert:v1.0.0
 gcr.io/spectro-images-public/osbuilder-tools:v0.7.11 to reg.xxx.com/osbuilder-tools:v0.7.11
 gcr.io/spectro-images-public/stylus-framework-linux-amd64:v4.3.2 to reg.xxx.com/stylus-framework-linux-amd64:v4.3.2
@@ -764,6 +765,17 @@ gcr.io/spectro-images-public/kairos-io/provider-k3s:v4.2.1 to reg.xxx.com/kairos
 gcr.io/spectro-images-public/kairos-io/provider-rke2:v4.1.1 to reg.xxx.com/kairos-io/provider-rke2:v4.1.1
 ```
 
+   The first two images run the build engine. `earthly.sh` reads them from
+   `EARTHBUILD_IMAGE` and `EARTHBUILD_BUILDKITD_IMAGE`. The third is the
+   Docker-in-Docker image used by the privileged targets and is overridden with
+   the `DIND_IMAGE` build arg. Point all three at your mirror:
+
+   ```shell
+   export EARTHBUILD_IMAGE=reg.xxx.com/earthbuild/earthbuild:v0.8.20
+   export EARTHBUILD_BUILDKITD_IMAGE=reg.xxx.com/earthbuild/buildkitd:v0.8.20
+   # then add DIND_IMAGE=reg.xxx.com/docker:29.10.1-dind-alpine3.24 to .arg
+   ```
+
 4. Prepare luet auth config
 
 ```shell
@@ -771,10 +783,10 @@ cp spectro-luet-auth.yaml.template spectro-luet-auth.yaml
 # modify serveraddess, username and password in spectro-luet-auth.yaml to yours
 ```
 
-5. Build the image using earthly installed on the host
+5. Build the image using the wrapper (no host-side build engine install needed)
 
 ```shell
-earthly --push +build-all-images
+./earthly.sh --push +build-all-images
 ```
 
 ### Building Installer Image with public key for verifying signed content
@@ -795,10 +807,10 @@ cp .edge.custom-config.yaml.template .edge.custom-config.yaml
 EDGE_CUSTOM_CONFIG=/path/to/.edge.custom-config.yaml
 ```
 
-4. Build the image using earthly installed on the host
+4. Build the image using the wrapper (no host-side build engine install needed)
 
 ```shell
-earthly --push +build-all-images
+./earthly.sh --push +build-all-images
 ```
 
 ### Audit Logs User Customisation

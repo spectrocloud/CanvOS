@@ -26,7 +26,7 @@ bash build.sh --ver 10 --tag <registry>/<image>:<tag> --push
 `--push` refuses to run without `--tag`, since the default name is unqualified and pushing it
 would fail or silently target Docker Hub. Log in to the registry (`docker login`) first.
 
-Then use the generated base image as input in installer generation with `earthly +iso`.
+Then use the generated base image as input in installer generation with `./earthly.sh +iso`.
 
 **Credentials are exported, not passed as arguments.** The build fails immediately with a message
 naming the missing variable if either is unset.
