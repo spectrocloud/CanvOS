@@ -140,9 +140,11 @@ RUN set -e; \
     #
     # We rebuild /etc/pam.d/common-auth to a known-good state by:
     #   a) removing every cac_* pam-config fix.sh created
-    #   b) running pam-auth-update --force --package to regenerate the
+    #   b) running pam-auth-update --force --enable unix to regenerate the
     #      common-* files from only the stock pam-configs (unix, systemd,
-    #      etc.), which matches the 22.04 effective outcome
+    #      etc.), which matches the 22.04 effective outcome. cac_unix declares
+    #      Conflicts: unix, so removing the cac_* files alone leaves the stock
+    #      unix profile disabled and strips pam_unix from common-auth/password.
     #   c) stripping any lingering pam_sss.so line as a belt-and-braces
     #
     # Compliance trade-off: this removes the STIG pam_faillock/pam_faildelay
@@ -151,7 +153,7 @@ RUN set -e; \
     # can be re-added via a separate, correctly-ordered pam-config post-deploy.
     rm -f /usr/share/pam-configs/cac_* 2>/dev/null || true; \
     if command -v pam-auth-update >/dev/null 2>&1; then \
-      DEBIAN_FRONTEND=noninteractive pam-auth-update --force --package 2>/dev/null || true; \
+      DEBIAN_FRONTEND=noninteractive pam-auth-update --force --enable unix 2>/dev/null || true; \
     fi; \
     for _pam in /etc/pam.d/common-auth /etc/pam.d/common-session /etc/pam.d/common-session-noninteractive /etc/pam.d/common-account /etc/pam.d/common-password; do \
       [ -f "$_pam" ] && sed -i '/pam_sss\.so/d' "$_pam" || true; \
