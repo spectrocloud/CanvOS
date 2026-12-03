@@ -11,16 +11,6 @@
       ]
     },
     {
-      "version": "v0.5.3",
-      "modules": [
-        {
-          "name": "drbd",
-          "version": "v9.3.4",
-          "digest": "sha256:77206dfbdd88b1fa1d2c538077f734decdf2eb4324d6c50d61f020cda84b3dfc"
-        }
-      ]
-    },
-    {
       "version": "v0.7.1",
       "modules": [
         {
