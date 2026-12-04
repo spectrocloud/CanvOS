@@ -1,0 +1,21 @@
+#cloud-config
+#
+# kubeadm's kube-controller-manager mounts
+# /usr/libexec/kubernetes/kubelet-plugins/volume/exec with type: DirectoryOrCreate.
+# Kairos v4.4.0 dropped /usr/libexec from PERSISTENT_STATE_PATHS
+# (kairos-io/kairos#4304), so /usr is read-only after boot and kubelet cannot
+# create that directory. The static pod never starts, so `kubeadm init` fails in
+# wait-control-plane and kube-init retries in a loop.
+#
+# Declared as install.ephemeral_mounts rather than a runtime
+# CUSTOM_EPHEMERAL_MOUNTS stage on purpose: the agent's CustomMounts hook
+# (agent/internal/agent/hooks/mounts.go) writes this to
+# /oem/10_user_custom_mounts.yaml at install time. The setting then lives on the
+# OEM partition, where it survives OS upgrades and can be edited or removed on a
+# node, instead of being frozen into the read-only image.
+#
+# Overlay /usr/libexec, not /usr/libexec/kubernetes: immucore skips an ephemeral
+# path that does not exist in the image, and only /usr/libexec ships.
+install:
+  ephemeral_mounts:
+    - /usr/libexec

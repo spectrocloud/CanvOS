@@ -1,0 +1,15 @@
+#cloud-config
+#
+# UKI companion for 89_usr_libexec_ephemeral.yaml.
+#
+# The CustomMounts hook writes both CUSTOM_BIND_MOUNTS and CUSTOM_EPHEMERAL_MOUNTS
+# into /oem/10_user_custom_mounts.yaml, even when one of them is empty. At boot
+# /oem is processed after /etc/kairos, so without this the generated file's empty
+# CUSTOM_BIND_MOUNTS would override the /boot bind mount that
+# /etc/kairos/80_stylus_uki.yaml sets (needed by services such as longhorn).
+#
+# Declaring /boot here as an install bind mount makes the generated file carry
+# both: CUSTOM_BIND_MOUNTS="/boot" and CUSTOM_EPHEMERAL_MOUNTS="/usr/libexec".
+install:
+  bind_mounts:
+    - /boot

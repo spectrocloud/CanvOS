@@ -1192,6 +1192,19 @@ base-image:
         COPY cloudconfigs/80_stylus_maas.yaml /system/oem/80_stylus_maas.yaml
     END
 
+    # kubeadm's kube-controller-manager needs /usr/libexec/kubernetes to exist.
+    # Kairos >= v4.4 leaves /usr/libexec read-only (kairos-io/kairos#4304).
+    # install.ephemeral_mounts makes the install hook write
+    # /oem/10_user_custom_mounts.yaml, which is editable and survives upgrades,
+    # instead of baking a runtime mount into the read-only image.
+    COPY cloudconfigs/89_usr_libexec_ephemeral.yaml /system/oem/89_usr_libexec_ephemeral.yaml
+
+    IF [ "$IS_UKI" = "true" ]
+        # The generated /oem/10_user_custom_mounts.yaml always carries
+        # CUSTOM_BIND_MOUNTS; keep the /boot bind that 80_stylus_uki.yaml sets.
+        COPY cloudconfigs/89_usr_libexec_ephemeral_uki.yaml /system/oem/89_usr_libexec_ephemeral_uki.yaml
+    END
+
     # Ensure the Renesas xHCI (USB 3.0) host controller driver is bundled into the
     # initramfs so installation from USB media works on hardware using that chipset.
     # Must run before the distro dracut regeneration below so the driver is included.
