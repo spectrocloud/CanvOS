@@ -1,0 +1,416 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const version = "0.1.0"
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	switch os.Args[1] {
+	case "run":
+		os.Exit(runCommand(os.Args[2:], false))
+	case "preflight":
+		os.Exit(runCommand(os.Args[2:], true))
+	case "console":
+		os.Exit(consoleCommand(os.Args[2:]))
+	case "version", "--version", "-v":
+		fmt.Printf("bmcprovision %s\n", version)
+	case "help", "-h", "--help":
+		usage()
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q\n\n", os.Args[1])
+		usage()
+		os.Exit(2)
+	}
+}
+
+func usage() {
+	fmt.Print(`bmcprovision - Redfish virtual-media provisioning for Linux
+
+Usage:
+  bmcprovision preflight --csv hosts.csv --secrets secrets/
+  bmcprovision run       --csv hosts.csv --secrets secrets/ --iso https://repo/edge.iso
+  bmcprovision console   --csv hosts.csv --secrets secrets/ --only r670-01 --duration 5m
+  bmcprovision version
+
+Run-wide options (flags override environment):
+  --csv                 CANVOS_BMC_CSV                 inventory CSV
+  --secrets             CANVOS_BMC_SECRETS             YAML/JSON file or directory
+  --iso                 CANVOS_BMC_ISO                 ISO URL the BMC will fetch
+  --ca-bundle           CANVOS_BMC_CA_BUNDLE           PEM CA bundle for BMC TLS
+  --tls-fingerprint     CANVOS_BMC_TLS_FINGERPRINT     SHA-256 pin (per-host overrides)
+  --insecure            CANVOS_BMC_INSECURE            disable TLS verification (lab only)
+  --concurrency         CANVOS_BMC_CONCURRENCY         parallel hosts (default 2)
+  --timeout             CANVOS_BMC_TIMEOUT             per-host timeout (default 90m)
+  --log-dir             CANVOS_BMC_LOG_DIR             run artifacts (default ./bmcprovision-runs)
+  --results             CANVOS_BMC_RESULTS             results CSV path
+  --markers             CANVOS_BMC_MARKERS             console marker YAML override
+  --ipmi-port           CANVOS_BMC_IPMI_PORT           IPMI/SOL port (default 623)
+  --sol-baud            CANVOS_BMC_SOL_BAUD            expected SOL baud (default 115200)
+  --no-console          CANVOS_BMC_NO_CONSOLE          do not capture SOL
+  --require-registration CANVOS_BMC_REQUIRE_REGISTRATION
+                                                        require registration marker (default true)
+  --dry-run             CANVOS_BMC_DRY_RUN             preflight only
+  --test-media          CANVOS_BMC_TEST_MEDIA          insert and eject the ISO without booting
+  --only                CANVOS_BMC_ONLY                comma-separated hostnames
+  --retry-failed        CANVOS_BMC_RETRY_FAILED        rerun failed/unknown hosts
+  --retry-status        CANVOS_BMC_RETRY_STATUS        statuses to retry (default failed,unknown)
+  --allow-loose-secrets CANVOS_BMC_ALLOW_LOOSE_SECRETS allow secrets files not mode 0600
+  --log-level           CANVOS_BMC_LOG_LEVEL           debug, info, warn, error
+
+The tool never reads BMC passwords from the CSV. Put a credential_ref in the CSV
+and the username/password in the secrets file or directory. Credentials are not
+written to logs.
+
+Console capture requires ipmitool in PATH (IPMI over LAN, UDP 623). The CanvOS
+UEFI GRUB entry uses "console=ttyS0,115200n8 console=tty0"; kernel output reaches
+SOL, but userspace output follows the last console=. Validate the marker set on
+real hardware before relying on registration detection.
+`)
+}
+
+func runCommand(args []string, preflightOnly bool) int {
+	cfg := Config{}
+	fs := flag.NewFlagSet("bmcprovision", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	var only, retryStatus string
+	var insecure, noConsole, requireReg, retryFailed, dryRun, testMedia, allowLoose bool
+
+	fs.StringVar(&cfg.CSVPath, "csv", envOr("CANVOS_BMC_CSV", ""), "inventory CSV")
+	fs.StringVar(&cfg.SecretsPath, "secrets", envOr("CANVOS_BMC_SECRETS", ""), "secrets file or directory")
+	fs.StringVar(&cfg.ISOURI, "iso", envOr("CANVOS_BMC_ISO", ""), "ISO URL")
+	fs.StringVar(&cfg.CABundle, "ca-bundle", envOr("CANVOS_BMC_CA_BUNDLE", ""), "CA bundle")
+	fs.StringVar(&cfg.TLSFingerprint, "tls-fingerprint", envOr("CANVOS_BMC_TLS_FINGERPRINT", ""), "TLS SHA-256 pin")
+	fs.BoolVar(&insecure, "insecure", envBool("CANVOS_BMC_INSECURE", false), "disable TLS verification")
+	fs.IntVar(&cfg.Concurrency, "concurrency", envInt("CANVOS_BMC_CONCURRENCY", 2), "parallel hosts")
+	fs.DurationVar(&cfg.Timeout, "timeout", envDuration("CANVOS_BMC_TIMEOUT", 90*time.Minute), "per-host timeout")
+	fs.StringVar(&cfg.LogDir, "log-dir", envOr("CANVOS_BMC_LOG_DIR", "./bmcprovision-runs"), "artifact directory")
+	fs.StringVar(&cfg.ResultsPath, "results", envOr("CANVOS_BMC_RESULTS", ""), "results CSV path")
+	fs.StringVar(&cfg.MarkersPath, "markers", envOr("CANVOS_BMC_MARKERS", ""), "marker YAML")
+	fs.IntVar(&cfg.IPMIPort, "ipmi-port", envInt("CANVOS_BMC_IPMI_PORT", 623), "IPMI port")
+	fs.IntVar(&cfg.SOLBaud, "sol-baud", envInt("CANVOS_BMC_SOL_BAUD", 115200), "expected SOL baud")
+	fs.BoolVar(&noConsole, "no-console", envBool("CANVOS_BMC_NO_CONSOLE", false), "disable SOL")
+	fs.BoolVar(&requireReg, "require-registration", envBool("CANVOS_BMC_REQUIRE_REGISTRATION", true), "require registration marker")
+	fs.BoolVar(&dryRun, "dry-run", envBool("CANVOS_BMC_DRY_RUN", false), "preflight only")
+	fs.BoolVar(&testMedia, "test-media", envBool("CANVOS_BMC_TEST_MEDIA", false), "insert and eject media without booting")
+	fs.StringVar(&only, "only", envOr("CANVOS_BMC_ONLY", ""), "comma-separated hostnames")
+	fs.BoolVar(&retryFailed, "retry-failed", envBool("CANVOS_BMC_RETRY_FAILED", false), "retry failed/unknown hosts")
+	fs.StringVar(&retryStatus, "retry-status", envOr("CANVOS_BMC_RETRY_STATUS", "failed,unknown"), "statuses to retry")
+	fs.BoolVar(&allowLoose, "allow-loose-secrets", envBool("CANVOS_BMC_ALLOW_LOOSE_SECRETS", false), "allow loose secret permissions")
+	fs.StringVar(&cfg.LogLevel, "log-level", envOr("CANVOS_BMC_LOG_LEVEL", "info"), "log level")
+
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	cfg.Insecure = insecure
+	cfg.NoConsole = noConsole
+	cfg.RequireRegistration = requireReg
+	cfg.RetryFailed = retryFailed
+	cfg.DryRun = dryRun
+	cfg.TestMedia = testMedia
+	cfg.AllowLooseSecrets = allowLoose
+	cfg.Only = splitList(only)
+	cfg.RetryStatuses = splitList(retryStatus)
+	if preflightOnly {
+		cfg.DryRun = true
+	}
+
+	if cfg.CSVPath == "" || cfg.SecretsPath == "" {
+		fmt.Fprintln(os.Stderr, "error: --csv and --secrets are required")
+		return 2
+	}
+	if cfg.Concurrency < 1 || cfg.Concurrency > 64 {
+		fmt.Fprintln(os.Stderr, "error: --concurrency must be between 1 and 64")
+		return 2
+	}
+	if cfg.Timeout <= 0 {
+		fmt.Fprintln(os.Stderr, "error: --timeout must be positive")
+		return 2
+	}
+	if cfg.Insecure && cfg.CABundle != "" {
+		fmt.Fprintln(os.Stderr, "warning: --insecure overrides --ca-bundle")
+	}
+
+	logger, err := newLogger(cfg.LogLevel, os.Stderr)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+	if cfg.Insecure {
+		logger.Warn("TLS verification is disabled; use --ca-bundle or --tls-fingerprint in production")
+	}
+	redactor := NewRedactor()
+
+	hosts, warnings, err := LoadHosts(cfg.CSVPath, &cfg)
+	if err != nil {
+		logger.Error("load CSV", "error", err)
+		return 2
+	}
+	for _, w := range warnings {
+		logger.Warn("CSV", "warning", w)
+	}
+
+	secrets, err := LoadSecrets(cfg.SecretsPath, cfg.AllowLooseSecrets)
+	if err != nil {
+		logger.Error("load secrets", "error", err)
+		return 2
+	}
+	for _, s := range secrets {
+		redactor.Add(s.Password)
+	}
+
+	markers, err := LoadMarkers(cfg.MarkersPath)
+	if err != nil {
+		logger.Error("load markers", "error", err)
+		return 2
+	}
+
+	hosts = FilterHosts(hosts, cfg.Only)
+	if len(hosts) == 0 {
+		logger.Error("no hosts selected")
+		return 2
+	}
+
+	if cfg.RetryFailed {
+		input := cfg.ResultsPath
+		if input == "" {
+			input, err = FindLatestResults(cfg.LogDir)
+		} else if _, statErr := os.Stat(input); statErr != nil {
+			input, err = FindLatestResults(cfg.LogDir)
+		}
+		if err != nil {
+			logger.Error("retry-failed: cannot find previous results", "error", err)
+			return 2
+		}
+		rows, err := ReadResults(input)
+		if err != nil {
+			logger.Error("retry-failed: read results", "error", err)
+			return 2
+		}
+		selected, missing := SelectRetryHosts(hosts, rows, cfg.RetryStatuses)
+		for _, m := range missing {
+			logger.Warn("retry-failed: result row has no matching CSV host", "hostname", m)
+		}
+		if len(selected) == 0 {
+			fmt.Printf("nothing to retry: no hosts with status %s in %s\n", strings.Join(cfg.RetryStatuses, ","), input)
+			return 0
+		}
+		logger.Info("retry selection", "input", input, "hosts", len(selected))
+		hosts = selected
+		if sameFile(input, cfg.ResultsPath) {
+			cfg.ResultsPath = ""
+		}
+	}
+
+	if err := os.MkdirAll(cfg.LogDir, 0o700); err != nil {
+		logger.Error("create log dir", "error", err)
+		return 2
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	logger.Info("starting", "hosts", len(hosts), "concurrency", cfg.Concurrency, "dry_run", cfg.DryRun)
+	results, runDir, err := RunBatch(ctx, &cfg, hosts, secrets, markers, logger, redactor)
+	if err != nil {
+		logger.Error("run", "error", err)
+		return 2
+	}
+	if err := WriteSummaryJSON(runDir, results); err != nil {
+		logger.Warn("write summary", "error", err)
+	}
+	fmt.Printf("run artifacts: %s\n\n", runDir)
+	return PrintSummary(os.Stdout, results)
+}
+
+func consoleCommand(args []string) int {
+	fs := flag.NewFlagSet("console", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	var csvPath, secretsPath, only, logDir, logLevel string
+	var ipmiPort int
+	var duration time.Duration
+	var allowLoose bool
+
+	fs.StringVar(&csvPath, "csv", envOr("CANVOS_BMC_CSV", ""), "inventory CSV")
+	fs.StringVar(&secretsPath, "secrets", envOr("CANVOS_BMC_SECRETS", ""), "secrets file or directory")
+	fs.StringVar(&only, "only", envOr("CANVOS_BMC_ONLY", ""), "comma-separated hostnames")
+	fs.IntVar(&ipmiPort, "ipmi-port", envInt("CANVOS_BMC_IPMI_PORT", 623), "IPMI port")
+	fs.DurationVar(&duration, "duration", envDuration("CANVOS_BMC_CONSOLE_DURATION", 2*time.Minute), "capture duration")
+	fs.StringVar(&logDir, "log-dir", envOr("CANVOS_BMC_LOG_DIR", "./bmcprovision-runs"), "artifact directory")
+	fs.BoolVar(&allowLoose, "allow-loose-secrets", envBool("CANVOS_BMC_ALLOW_LOOSE_SECRETS", false), "allow loose secret permissions")
+	fs.StringVar(&logLevel, "log-level", envOr("CANVOS_BMC_LOG_LEVEL", "info"), "log level")
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if csvPath == "" || secretsPath == "" {
+		fmt.Fprintln(os.Stderr, "error: --csv and --secrets are required")
+		return 2
+	}
+	if duration <= 0 {
+		fmt.Fprintln(os.Stderr, "error: --duration must be positive")
+		return 2
+	}
+
+	logger, err := newLogger(logLevel, os.Stderr)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+	redactor := NewRedactor()
+	cfg := Config{IPMIPort: ipmiPort}
+	hosts, _, err := LoadHosts(csvPath, &cfg)
+	if err != nil {
+		logger.Error("load CSV", "error", err)
+		return 2
+	}
+	secrets, err := LoadSecrets(secretsPath, allowLoose)
+	if err != nil {
+		logger.Error("load secrets", "error", err)
+		return 2
+	}
+	for _, s := range secrets {
+		redactor.Add(s.Password)
+	}
+	hosts = FilterHosts(hosts, splitList(only))
+	if len(hosts) == 0 {
+		logger.Error("no hosts selected")
+		return 2
+	}
+
+	base, err := createRunDir(filepath.Join(logDir, "console-probe"))
+	if err != nil {
+		logger.Error("create console probe directory", "error", err)
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	for _, h := range hosts {
+		sec, ok := secrets[h.CredentialRef]
+		if !ok {
+			logger.Error("credential_ref not found", "host", h.Hostname, "ref", h.CredentialRef)
+			continue
+		}
+		h.IPMIPort = ipmiPort
+		hostDir := filepath.Join(base, safeName(h.Hostname))
+		w, err := NewConsoleWatcher(h.Hostname, DefaultMarkers(), redactor, hostDir, logger.With("host", h.Hostname))
+		if err != nil {
+			logger.Error("console watcher", "host", h.Hostname, "error", err)
+			continue
+		}
+		fmt.Printf("=== %s (%s), %s, log: %s\n", h.Hostname, h.Endpoint(), duration, w.LogPath())
+		go drainConsoleEvents(w, logger.With("host", h.Hostname))
+		sess := &SOLSession{Host: h, Secret: sec, Redactor: redactor, Logger: logger.With("host", h.Hostname)}
+		hostCtx, cancel := context.WithTimeout(ctx, duration)
+		err = sess.Run(hostCtx, func(line string) {
+			w.HandleLine(line)
+			fmt.Println(redactor.Redact(sanitizeConsole(line)))
+		})
+		cancel()
+		_ = w.Close()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", h.Hostname, err)
+		}
+	}
+	return 0
+}
+
+func newLogger(level string, w *os.File) (*slog.Logger, error) {
+	var lvl slog.Level
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "", "info":
+		lvl = slog.LevelInfo
+	case "debug":
+		lvl = slog.LevelDebug
+	case "warn", "warning":
+		lvl = slog.LevelWarn
+	case "error":
+		lvl = slog.LevelError
+	default:
+		return nil, fmt.Errorf("unknown log level %q", level)
+	}
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: lvl})), nil
+}
+
+func envOr(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok {
+		return v
+	}
+	return def
+}
+
+func envBool(key string, def bool) bool {
+	v, ok := os.LookupEnv(key)
+	if !ok {
+		return def
+	}
+	b, err := strconv.ParseBool(strings.TrimSpace(v))
+	if err != nil {
+		return def
+	}
+	return b
+}
+
+func envInt(key string, def int) int {
+	v, ok := os.LookupEnv(key)
+	if !ok {
+		return def
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil {
+		return def
+	}
+	return n
+}
+
+func envDuration(key string, def time.Duration) time.Duration {
+	v, ok := os.LookupEnv(key)
+	if !ok {
+		return def
+	}
+	d, err := time.ParseDuration(strings.TrimSpace(v))
+	if err != nil {
+		return def
+	}
+	return d
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func sameFile(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	aa, errA := filepath.Abs(a)
+	bb, errB := filepath.Abs(b)
+	return errA == nil && errB == nil && aa == bb
+}

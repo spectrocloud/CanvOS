@@ -1895,6 +1895,19 @@ internal-slink:
 
     SAVE ARTIFACT slink
 
+internal-bmcprovision:
+    FROM +go-deps
+
+    WORKDIR /build
+    COPY internal internal
+
+    ARG BUILD_DIR=/build/internal
+    WORKDIR $BUILD_DIR
+
+    DO +BUILD_GOLANG --BIN=bmcprovision --SRC=cmd/bmcprovision --WORKDIR=$BUILD_DIR
+
+    SAVE ARTIFACT bmcprovision
+
 rust-deps:
     FROM rust:1.78-bookworm
     RUN apt-get update -qq

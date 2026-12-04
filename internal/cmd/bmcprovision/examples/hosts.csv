@@ -1,0 +1,3 @@
+hostname,serial,bmc_host,bmc_port,credential_ref,model,iso_url,boot_mode,sol_enabled,sol_baud,nic_mac,install_disk
+tmo-site1-r670-01,7XK2Y93,fd00:10:20::15,443,site1-bmc-01,PowerEdge R670,,uefi,true,115200,aa:bb:cc:dd:ee:01,/dev/boss-os
+tmo-site1-r670-02,7XK2Y94,[fd00:10:20::16]:443,443,site1-bmc-02,PowerEdge R670,,uefi,true,115200,aa:bb:cc:dd:ee:02,/dev/boss-os

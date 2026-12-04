@@ -5,7 +5,9 @@ go 1.22.0
 require (
 	github.com/sirupsen/logrus v1.9.3
 	github.com/spf13/cobra v1.8.1
+	github.com/stmcginnis/gofish v0.23.0
 	github.com/twpayne/go-vfs/v5 v5.0.4
+	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (

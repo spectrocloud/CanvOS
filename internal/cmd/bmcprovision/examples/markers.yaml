@@ -1,0 +1,19 @@
+# Optional override of the built-in console markers.
+# min_state gates a marker until the host has reached that state.
+markers:
+  - name: install_complete
+    pattern: '(?i)installation (completed|complete|succeeded)|install complete'
+    state: installed
+    severity: success
+    once: true
+    min_state: booting
+  - name: registration_ready
+    pattern: '(?i)registration (mode|code|screen)|scan (the )?qr'
+    state: registration_ready
+    severity: success
+    once: true
+    min_state: rebooting
+  - name: fail_kernel_panic
+    pattern: '(?i)kernel panic'
+    severity: failure
+    once: true
