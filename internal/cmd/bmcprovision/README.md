@@ -72,6 +72,25 @@ bmcprovision run --retry-failed
 
 Every flag also has an environment variable, shown in `bmcprovision help`.
 
+## Sharing with a team
+
+Run `cmd/bmcprovision/package.sh` to produce a self-contained bundle:
+
+```bash
+./package.sh
+# dist/bmcprovision-0.1.0-linux-amd64.tar.gz
+# dist/bmcprovision-0.1.0-linux-amd64.tar.gz.sha256
+```
+
+The tarball holds the static Linux amd64 binary, this README, `RUNBOOK.md`, and
+the example files. The stripped binary is about 6.9 MiB (2.9 MiB compressed).
+There are no shared-library dependencies. The only external runtime tool is
+`ipmitool`, needed for SOL capture.
+
+Operators should start with `RUNBOOK.md`. It has the step-by-step sequence:
+preflight, media test, one-host run, batch, and retry, plus a troubleshooting
+table.
+
 ## Inventory CSV
 
 The CSV has one row per server. Credentials are never in the CSV.
