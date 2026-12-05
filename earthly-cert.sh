@@ -3,4 +3,4 @@
 set -x
 
 update-ca-certificates
-earthly $@
+earth "$@"
