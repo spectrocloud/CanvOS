@@ -1,6 +1,0 @@
-[Match]
-Name=eth*
-[Network]
-DHCP=yes
-[DHCP]
-ClientIdentifier=mac
