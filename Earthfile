@@ -1194,9 +1194,7 @@ base-image:
 
     # kubeadm's kube-controller-manager needs /usr/libexec/kubernetes to exist.
     # Kairos >= v4.4 leaves /usr/libexec read-only (kairos-io/kairos#4304).
-    # install.ephemeral_mounts makes the install hook write
-    # /oem/10_user_custom_mounts.yaml, which is editable and survives upgrades,
-    # instead of baking a runtime mount into the read-only image.
+    # A guarded rootfs stage keeps the mount out of reset/recovery boots.
     COPY cloudconfigs/89_usr_libexec_ephemeral.yaml /system/oem/89_usr_libexec_ephemeral.yaml
 
     # Ensure the Renesas xHCI (USB 3.0) host controller driver is bundled into the

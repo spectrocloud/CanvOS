@@ -7,15 +7,19 @@
 # create that directory. The static pod never starts, so `kubeadm init` fails in
 # wait-control-plane and kube-init retries in a loop.
 #
-# Declared as install.ephemeral_mounts rather than a runtime
-# CUSTOM_EPHEMERAL_MOUNTS stage on purpose: the agent's CustomMounts hook
-# (agent/internal/agent/hooks/mounts.go) writes this to
-# /oem/10_user_custom_mounts.yaml at install time. The setting then lives on the
-# OEM partition, where it survives OS upgrades and can be edited or removed on a
-# node, instead of being frozen into the read-only image.
+# This is a boot stage, not install.ephemeral_mounts. That install path makes the
+# Kairos CustomMounts hook write an unconditional /oem/10_user_custom_mounts.yaml.
+# Kairos also runs the custom-layout merge in autoreset mode, so the generated
+# file sets RW_PATHS=/usr/libexec, leaves /usr/local read-only, and immucore fails
+# the state reset on mkdir /usr/local/.state. The mode guard below keeps the reset
+# working. An operator can still override the mount from an OEM cloud-config.
 #
 # Overlay /usr/libexec, not /usr/libexec/kubernetes: immucore skips an ephemeral
 # path that does not exist in the image, and only /usr/libexec ships.
-install:
-  ephemeral_mounts:
-    - /usr/libexec
+stages:
+  rootfs:
+    - if: '[ ! -e "/run/cos/autoreset_mode" ] && [ ! -e "/run/cos/recovery_mode" ] && [ ! -e "/run/cos/live_mode" ] && [ ! -e "/run/cos/uki_install_mode" ]'
+      name: "ephemeral /usr/libexec for kubeadm"
+      environment_file: /run/cos/custom-layout.env
+      environment:
+        CUSTOM_EPHEMERAL_MOUNTS: /usr/libexec
