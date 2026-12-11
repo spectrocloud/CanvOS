@@ -2,6 +2,7 @@ ARG BASE
 FROM $BASE
 
 ARG OS_DISTRIBUTION
+ARG OS_VERSION
 ARG PROXY_CERT_PATH
 ARG HTTP_PROXY
 ARG HTTPS_PROXY
@@ -70,6 +71,22 @@ RUN if [ "${OS_DISTRIBUTION}" = "ubuntu" ]; then \
       apt-get update && \
       apt-get install -y --no-install-recommends qemu-guest-agent && \
       apt-get clean && \
+      rm -rf /var/lib/apt/lists/*; \
+    fi
+
+# Dell iDRAC Service Module 5.4.2.0 ships only an Ubuntu 24.04 package.
+RUN if [ "${OS_DISTRIBUTION}" = "ubuntu" ] && [ "${OS_VERSION}" = "24.04" ]; then \
+      set -e; \
+      apt-get update; \
+      apt-get install -y --no-install-recommends ca-certificates curl libcurl4t64 usbutils dmidecode; \
+      curl -fsSL --retry 3 -A 'Mozilla/5.0' -o /tmp/ism.tar.gz https://dl.dell.com/FOLDER13719125M/2/OM-iSM-Dell-Web-LX-5420-4048.tar.gz; \
+      echo "0499487922bdea76d44b56880eb4f22104db72d3d549377cb51d4ce0df014975  /tmp/ism.tar.gz" | sha256sum -c -; \
+      mkdir -p /tmp/ism; \
+      tar -xzf /tmp/ism.tar.gz -C /tmp/ism; \
+      (cd /tmp/ism && IGNORE_GENERATION=1 ./setup.sh -i); \
+      systemctl enable dcismeng.service >/dev/null 2>&1 || update-rc.d dcismeng defaults; \
+      rm -rf /tmp/ism /tmp/ism.tar.gz; \
+      apt-get clean; \
       rm -rf /var/lib/apt/lists/*; \
     fi
 

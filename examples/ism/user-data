@@ -1,0 +1,40 @@
+#cloud-config
+# Replace REPLACE_WITH_EDGE_HOST_TOKEN with the edge host token for the project.
+stylus:
+  site:
+    paletteEndpoint: 10.117.0.7
+    edgeHostToken: REPLACE_WITH_EDGE_HOST_TOKEN
+    caCerts:
+      - |
+        -----BEGIN CERTIFICATE-----
+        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
+        -----END CERTIFICATE-----
