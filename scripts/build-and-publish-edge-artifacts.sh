@@ -71,8 +71,9 @@ Configure with environment variables or ~/.canvos-publish.env:
   ZOT_REGISTRY     zot registry host:port (required)
   ZOT_USER         zot user (default admin)
   ZOT_REPO         zot repository (default ubuntu)
-  ZOT_PASSWORD     zot password (prompted when unset)
-  ZOT_INSECURE     true to skip zot TLS verification (default false)
+  ZOT_PASSWORD     zot password (optional; stored credentials on REMOTE_HOST are used)
+  ZOT_INSECURE     true to skip zot TLS verification (default false; required when
+                   the certificate does not match the registry host)
   ARCH             build architecture (default amd64)
   OS_DISTRIBUTION  OS distribution (default ubuntu)
   OS_VERSION       OS version (default 24.04)
@@ -199,15 +200,6 @@ cd "\$HOME"
 sha256sum -c "$(basename "$PROVIDER_TAR").sha256"
 EOF
 
-if [ -z "${ZOT_PASSWORD:-}" ]; then
-  if [ -t 0 ]; then
-    read -rs -p "zot password for ${ZOT_USER}: " ZOT_PASSWORD
-    echo
-  else
-    die "ZOT_PASSWORD is not set"
-  fi
-fi
-
 login_cmd="oras login '$ZOT_REGISTRY' --username '$ZOT_USER' --password-stdin"
 push_cmd="cd \"\$HOME\" && oras cp --from-oci-layout './$(basename "$PROVIDER_TAR"):${IMAGE_TAG}' '$TARGET_IMAGE'"
 verify_cmd="oras manifest fetch '$TARGET_IMAGE'"
@@ -217,11 +209,25 @@ if [ "$ZOT_INSECURE" = "true" ]; then
   verify_cmd+=" --insecure"
 fi
 
-echo "==> Logging in to $ZOT_REGISTRY"
-printf '%s' "$ZOT_PASSWORD" | ssh "$REMOTE_HOST" "$login_cmd"
+if [ -z "${ZOT_PASSWORD:-}" ]; then
+  echo "==> Using stored zot credentials on $REMOTE_HOST"
+else
+  echo "==> Logging in to $ZOT_REGISTRY"
+  printf '%s' "$ZOT_PASSWORD" | ssh "$REMOTE_HOST" "$login_cmd"
+fi
 
 echo "==> Pushing $TARGET_IMAGE"
-ssh "$REMOTE_HOST" "$push_cmd"
+if ! ssh "$REMOTE_HOST" "$push_cmd"; then
+  echo "hint: set ZOT_INSECURE=true when the registry certificate does not match $ZOT_REGISTRY" >&2
+  if [ -t 0 ]; then
+    read -rs -p "zot password for ${ZOT_USER} (stored credentials failed): " ZOT_PASSWORD
+    echo
+    printf '%s' "$ZOT_PASSWORD" | ssh "$REMOTE_HOST" "$login_cmd"
+    ssh "$REMOTE_HOST" "$push_cmd" || die "push failed after login"
+  else
+    die "push failed; set ZOT_PASSWORD or log in on $REMOTE_HOST"
+  fi
+fi
 
 echo "==> Verifying $TARGET_IMAGE"
 ssh "$REMOTE_HOST" "$verify_cmd" | head -c 400

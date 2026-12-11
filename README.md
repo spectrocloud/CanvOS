@@ -38,6 +38,18 @@ The vendor installer checks for Dell hardware. The build sets `IGNORE_GENERATION
 
 `examples/ism/` holds a matching `.arg` and `user-data` example. `scripts/build-and-publish-edge-artifacts.sh` builds both artifacts and publishes them to a web server and a registry.
 
+```bash
+cp examples/ism/.arg .arg
+cp examples/ism/user-data user-data
+# replace REPLACE_WITH_EDGE_HOST_TOKEN in user-data
+export REMOTE_HOST=sc-gw
+export ZOT_REGISTRY=10.117.0.3:30003
+export ZOT_INSECURE=true
+./scripts/build-and-publish-edge-artifacts.sh
+```
+
+The script uses the zot credentials stored on the remote host. It prompts for `ZOT_PASSWORD` only when the push fails.
+
 ### Custom Docker Build Arguments
 
 If a Dockerfile customization needs a build-time value that varies per build — for example a brand identifier or a DHCP vendor class used to produce different images from one Dockerfile — declare a custom `ARG` in `./Dockerfile` and supply its value from `.arg` using the `CUSTOM_ARG_` prefix.
