@@ -47,22 +47,11 @@ if [ ! -f /.dockerenv ] && [ ! -f /run/.containerenv ]; then
 
 DEBIAN_FRONTEND=noninteractive apt-get install -y "aide"
 
-AIDE_CONFIG=/etc/aide/aide.conf
-DEFAULT_DB_PATH=/var/lib/aide/aide.db
-
-# Fix db path in the config file, if necessary
-if ! grep -q '^database=file:' ${AIDE_CONFIG}; then
-    # replace_or_append gets confused by 'database=file' as a key, so should not be used.
-    #replace_or_append "${AIDE_CONFIG}" '^database=file' "${DEFAULT_DB_PATH}" '@CCENUM@' '%s:%s'
-    echo "database=file:${DEFAULT_DB_PATH}" >> ${AIDE_CONFIG}
-fi
-
-# Fix db out path in the config file, if necessary
-if ! grep -q '^database_out=file:' ${AIDE_CONFIG}; then
-    echo "database_out=file:${DEFAULT_DB_PATH}.new" >> ${AIDE_CONFIG}
-fi
-
-/usr/sbin/aideinit -y -f
+# EXCEPTION (CanvOS/PE-10109): do NOT build the database here. This rule runs
+# long before auditd is installed (rule 133), so a baseline built now has no
+# entry for auditctl/auditd/ausearch/aureport/autrace/augenrules. The database
+# is built by /usr/libexec/aide-baseline as the last step of the image build and
+# on first boot / after every upgrade, into /usr/local/lib/aide.
 
 else
     >&2 echo 'Remediation is not applicable, nothing was done'
