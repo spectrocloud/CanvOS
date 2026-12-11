@@ -219,6 +219,18 @@ DISTRUST_EMUDHRA:
         RUN sh /tmp/distrust-emudhra-roots.sh; _rc=$?; rm -f /tmp/distrust-emudhra-roots.sh; exit $_rc
     END
 
+# Builds the OS base layer (+base-image) and loads it into the local docker daemon as
+# $IMAGE_PATH so it can be pushed and later used as BASE_IMAGE. With UPDATE_KERNEL=true the
+# image ships the latest kernel; later builds that pass it as BASE_IMAGE keep that kernel
+# (UPDATE_KERNEL=false holds it).
+base-image-push:
+    FROM +base-image
+    ARG IMAGE_PATH
+    IF [ -z "$IMAGE_PATH" ]
+        RUN echo "IMAGE_PATH is not set. Pass --IMAGE_PATH=<registry>/<name>:<tag>" >&2 && exit 1
+    END
+    SAVE IMAGE $IMAGE_PATH
+
 iso-image-rootfs:
     FROM --platform=linux/${ARCH} +iso-image
     SAVE ARTIFACT --keep-ts --keep-own /. rootfs
