@@ -19,8 +19,19 @@ cd "$ROOT_DIR"
 
 CONFIG_FILE=${CONFIG_FILE:-$HOME/.canvos-publish.env}
 if [ -f "$CONFIG_FILE" ]; then
-  # shellcheck disable=SC1090
-  . "$CONFIG_FILE"
+  while IFS= read -r line; do
+    case "$line" in
+      ''|\#*) continue ;;
+      *=*) ;;
+      *) continue ;;
+    esac
+    key=${line%%=*}
+    value=${line#*=}
+    key=${key#export }
+    if [ -z "${!key+x}" ]; then
+      export "$key=$value"
+    fi
+  done < "$CONFIG_FILE"
 fi
 
 REMOTE_HOST=${REMOTE_HOST:-}
