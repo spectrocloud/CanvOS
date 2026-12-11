@@ -36,6 +36,8 @@ The Ubuntu 24.04 base image installs the Dell iDRAC Service Module (iSM) 5.4.2.0
 
 The vendor installer checks for Dell hardware. The build sets `IGNORE_GENERATION=1` to skip that check. The service starts at boot on a PowerEdge host.
 
+`examples/ism/` holds a matching `.arg` and `user-data` example. `scripts/build-and-publish-edge-artifacts.sh` builds both artifacts and publishes them to a web server and a registry.
+
 ### Custom Docker Build Arguments
 
 If a Dockerfile customization needs a build-time value that varies per build — for example a brand identifier or a DHCP vendor class used to produce different images from one Dockerfile — declare a custom `ARG` in `./Dockerfile` and supply its value from `.arg` using the `CUSTOM_ARG_` prefix.
