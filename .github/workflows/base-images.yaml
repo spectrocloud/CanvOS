@@ -54,6 +54,11 @@ on:
         required: false
         type: string
         default: "v4.1.2"
+      base_image_suffix:
+        description: "Rebuild suffix appended to kairosify and Ubuntu UKI tags, e.g. -r2 (leave empty for none). Ubuntu 20.04 is never suffixed. Must match Earthfile BASE_IMAGE_SUFFIX."
+        required: false
+        type: string
+        default: ""
       hadron_version:
         description: "Upstream Hadron version tag"
         required: false
@@ -85,6 +90,7 @@ jobs:
           model = "${{ github.event.inputs.model }}"
           kairos_init_image = "${{ github.event.inputs.kairos_init_image }}"
           hadron_version = "${{ github.event.inputs.hadron_version }}"
+          suffix = "${{ github.event.inputs.base_image_suffix }}".strip()
 
           def kairos_init_version(image):
               """Version component of the kairos-init image reference.
@@ -108,7 +114,7 @@ jobs:
           if base_os_image:
               # Custom upstream — single kairosify entry.
               simple_name = base_os_image.split("/")[-1].replace(":", "-")
-              tag = f"{registry_prefix}/kairos-custom:{simple_name}-core-{arch}-{model}-{init_version}"
+              tag = f"{registry_prefix}/kairos-custom:{simple_name}-core-{arch}-{model}-{init_version}{suffix}"
               build_matrix.append({
                   "name": f"kairos-custom-{simple_name}",
                   "builder": "kairosify",
@@ -129,11 +135,13 @@ jobs:
                   ),
               ]
               for name, base_os, tag_prefix in combinations:
+                  # Earthfile keeps the Ubuntu 20.04 tag unsuffixed.
+                  tag_suffix = "" if name == "ubuntu-20.04" else suffix
                   build_matrix.append({
                       "name": name,
                       "builder": "kairosify",
                       "base_os": base_os,
-                      "tag": f"{registry_prefix}/{tag_prefix}-{arch}-{model}-{init_version}",
+                      "tag": f"{registry_prefix}/{tag_prefix}-{arch}-{model}-{init_version}{tag_suffix}",
                   })
 
           # These images need their specialized install/init stages and are
@@ -141,7 +149,7 @@ jobs:
           build_matrix.append({
               "name": "ubuntu-uki-24.04",
               "builder": "ubuntu-uki",
-              "tag": f"{registry_prefix}/kairos-ubuntu:24.04-core-{arch}-generic-{init_version}-uki",
+              "tag": f"{registry_prefix}/kairos-ubuntu:24.04-core-{arch}-generic-{init_version}-uki{suffix}",
           })
           build_matrix.append({
               "name": "hadron",
@@ -294,6 +302,7 @@ jobs:
             echo "- Architecture (kairosify/Ubuntu UKI): ${{ github.event.inputs.arch }}"
             echo "- Hadron architectures: amd64, arm64"
             echo "- Model: ${{ github.event.inputs.model }}"
+            echo "- Base Image Suffix: ${{ github.event.inputs.base_image_suffix || 'none' }}"
             echo "- Kairos Version: ${{ github.event.inputs.kairos_version }}"
             echo "- Hadron Version: ${{ github.event.inputs.hadron_version }}"
             echo "- Registry Prefix: ${{ github.event.inputs.registry_prefix }}"
