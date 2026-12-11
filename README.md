@@ -30,26 +30,6 @@ From the base image, this image is used to provide the initial flashing of a dev
 
 For advanced use cases, there may be a need to add additional packages not included in the [Base Images](https://github.com/kairos-io/kairos/tree/master/images). If those packages or configuration elements need to be added, they can be included in the empty `Dockerfile` located in this repo and they will be included in the build process and output artifacts.
 
-### Dell iDRAC Service Module
-
-The Ubuntu 24.04 base image installs the Dell iDRAC Service Module (iSM) 5.4.2.0. Set `OS_VERSION=24.04` in `.arg` to enable it. iSM 5.4.2.0 has no Ubuntu 22.04 package. The build downloads the Dell tarball, checks its SHA-256, runs the Dell installer in silent mode, and enables the `dcismeng` service. The installer ISO and the provider image both include iSM.
-
-The vendor installer checks for Dell hardware. The build sets `IGNORE_GENERATION=1` to skip that check. The service starts at boot on a PowerEdge host.
-
-`examples/ism/` holds a matching `.arg` and `user-data` example. `scripts/build-and-publish-edge-artifacts.sh` builds both artifacts and publishes them to a web server and a registry.
-
-```bash
-cp examples/ism/.arg .arg
-cp examples/ism/user-data user-data
-# replace REPLACE_WITH_EDGE_HOST_TOKEN in user-data
-export REMOTE_HOST=sc-gw
-export ZOT_REGISTRY=10.117.0.3:30003
-export ZOT_INSECURE=true
-./scripts/build-and-publish-edge-artifacts.sh
-```
-
-The script uses the zot credentials stored on the remote host. It prompts for `ZOT_PASSWORD` only when the push fails.
-
 ### Custom Docker Build Arguments
 
 If a Dockerfile customization needs a build-time value that varies per build — for example a brand identifier or a DHCP vendor class used to produce different images from one Dockerfile — declare a custom `ARG` in `./Dockerfile` and supply its value from `.arg` using the `CUSTOM_ARG_` prefix.
