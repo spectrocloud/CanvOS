@@ -1436,7 +1436,7 @@ base-image:
         # kdump is not in FIPS/CIS images (hardening disables kdump) or UKI images.
         IF [ "$OS_VERSION" = "24" ] || [ "$OS_VERSION" = "24.04" ]
             IF [ "$IS_UKI" = "false" ] && [ "$FIPS_ENABLED" = "false" ] && [ "$CIS_HARDENING" = "false" ]
-                DO +KDUMP_UBUNTU
+                DO +KDUMP_UBUNTU --ARCH=$ARCH --BASE_IMAGE=$BASE_IMAGE
             END
             # pstore records to the persistent journal on every non-UKI image, kdump or not
             # (FIPS, STIG and CIS included).
@@ -1999,6 +1999,8 @@ UPX:
 # up to 6.8.4, so Ubuntu's newer source (1.7.9: up to 7.0) is rebuilt on the image's own base, which
 # keeps the .deb's dependencies matching. Saves the .deb and the newest kernel version it supports.
 makedumpfile-match:
+    ARG ARCH
+    ARG BASE_IMAGE
     FROM --platform=linux/${ARCH} $BASE_IMAGE
     ARG MAKEDUMPFILE_SRC_VERSION=1:1.7.9-0ubuntu1
     # Pins the .dsc; dpkg-source -x checks the size and checksums of every file it lists.
@@ -2034,8 +2036,10 @@ makedumpfile-match:
 # the image kernel is newer than the makedumpfile limit. base-image decides which images get it.
 KDUMP_UBUNTU:
     COMMAND
-    COPY +makedumpfile-match/makedumpfile.deb /tmp/makedumpfile.deb
-    COPY +makedumpfile-match/makedumpfile-supported-kernel /usr/lib/kdump/makedumpfile-supported-kernel
+    ARG ARCH
+    ARG BASE_IMAGE
+    COPY (+makedumpfile-match/makedumpfile.deb --ARCH=$ARCH --BASE_IMAGE=$BASE_IMAGE) /tmp/makedumpfile.deb
+    COPY (+makedumpfile-match/makedumpfile-supported-kernel --ARCH=$ARCH --BASE_IMAGE=$BASE_IMAGE) /usr/lib/kdump/makedumpfile-supported-kernel
     RUN apt-get update && \
         DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
             kdump-tools /tmp/makedumpfile.deb && \
