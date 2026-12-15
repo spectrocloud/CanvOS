@@ -248,14 +248,6 @@ v4.5.11
    do so (now or later) by using -c with the switch command. Example:
    ```
 
-   > **Important:** All edge hosts in a Kubernetes cluster must run the same stylus agent version. Palette 4.10.58 and later respect Pause Platform Updates when an edge host joins a cluster. Before 4.10.58, a joining host upgraded its stylus agent even when Pause Platform Updates was enabled at cluster creation. If the Palette environment was upgraded and a new edge host then joined a paused cluster, the new host could run a different stylus version from the existing hosts. An OS pack that pins `stylusPackage` is an exception: the pin is part of the cluster specification, so the host installs the pinned version.
-   >
-   > Run this command on each edge host to check the version:
-   >
-   > ```shell
-   > /opt/spectrocloud/bin/stylus-agent version
-   > ```
-
 5. Copy the `.arg.template` file to `.arg`
 
 ```shell
