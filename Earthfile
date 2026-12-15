@@ -1241,8 +1241,30 @@ base-image:
                 umask 077 && \
                 printf 'token: %s\n' "$UBUNTU_PRO_KEY" > /tmp/.pro-attach.yaml && \
                 unset UBUNTU_PRO_KEY && \
+                # A plain attach enables only the ESM services. On a FIPS build the
+                # upgrade below must also see the fips-updates repo, otherwise apt
+                # replaces the FIPS OpenSSL with the stock archive build.
+                if [ "$FIPS_ENABLED" = "true" ]; then \
+                    printf 'enable_services:\n  - esm-infra\n  - esm-apps\n  - fips-updates\n' >> /tmp/.pro-attach.yaml; \
+                fi && \
                 pro attach --attach-config /tmp/.pro-attach.yaml && \
                 rm -f /tmp/.pro-attach.yaml
+        END
+
+        # The FIPS base image is built with Ubuntu Pro attached and then detached,
+        # so its FIPS userspace (libssl3, openssl, openssh, libgcrypt, ...) has no
+        # repo behind it here. The stock archive carries higher version numbers
+        # for the same packages, so an unattached `apt-get upgrade` would swap the
+        # FIPS builds for non-FIPS ones and leave OpenSSL without a FIPS provider.
+        # Hold them unless Pro is attached (the fips-updates repo then outranks
+        # the stock archive). Kernel packages are excluded: they have distinct
+        # -fips names and are handled by the purge logic below.
+        IF [ "$FIPS_ENABLED" = "true" ] && [ "$UBUNTU_PRO_ATTACH" != "true" ]
+            RUN fips_pkgs=$(dpkg-query -W -f '${binary:Package} ${Version}\n' | awk 'tolower($0) ~ /fips/ && $1 !~ /^linux-/ {print $1}') && \
+                if [ -n "$fips_pkgs" ]; then \
+                    echo "Holding FIPS packages:" $fips_pkgs && \
+                    apt-mark hold $fips_pkgs; \
+                fi
         END
 
         LET APT_UPGRADE_FLAGS="-y"
