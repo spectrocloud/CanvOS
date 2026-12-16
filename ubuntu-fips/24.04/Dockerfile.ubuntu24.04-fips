@@ -21,7 +21,12 @@ RUN --mount=type=secret,id=pro-attach-config \
     && apt-get install --no-install-recommends -y ubuntu-advantage-tools ca-certificates \
     && pro attach --attach-config /run/secrets/pro-attach-config \
     && apt-get upgrade -y \
-    && apt-get install -y strongswan openssh-client openssh-server linux-image-fips linux-headers-fips shim-signed open-vm-tools qemu-guest-agent cracklib-runtime \
+        -o Dpkg::Options::="--force-confdef" \
+        -o Dpkg::Options::="--force-confold" \
+    && apt-get install -y \
+        -o Dpkg::Options::="--force-confdef" \
+        -o Dpkg::Options::="--force-confold" \
+        strongswan openssh-client openssh-server linux-image-fips linux-headers-fips shim-signed open-vm-tools qemu-guest-agent cracklib-runtime \
     # --- OpenSSL 3.x FIPS provider module ---
     # On 24.04 Noble, /etc/ssl/openssl.cnf is flipped to load the FIPS provider
     # from /usr/lib/x86_64-linux-gnu/ossl-modules/fips.so, but that file ships
@@ -33,9 +38,30 @@ RUN --mount=type=secret,id=pro-attach-config \
     # "PRNG is not seeded" (real cause: fips.so dlopen-fails because the file
     # doesn't exist). On 22.04 Jammy this was rolled into the FIPS-replaced
     # libssl3, which is why that image has no such problem.
-    && apt-get install -y openssl-fips-module-3 \
-    && test -f /usr/lib/x86_64-linux-gnu/ossl-modules/fips.so \
+    && apt-get install -y \
+        -o Dpkg::Options::="--force-confdef" \
+        -o Dpkg::Options::="--force-confold" \
+        openssl-fips-module-3 \
+    && ls /usr/lib/*-linux-gnu/ossl-modules/fips.so >/dev/null \
     && pro detach --assume-yes
+
+# Scrub any Pro token/log residue left by attach/detach.
+RUN find /var/log -maxdepth 3 -name 'ubuntu-advantage*' -type f -exec sh -c ': > "$1"' _ {} \; 2>/dev/null || true; \
+    rm -rf /var/lib/ubuntu-advantage/private 2>/dev/null || true
+
+# Hold FIPS userspace packages once Pro is detached: later unattached apt
+# operations (STIG remediation and downstream image builds) only see the stock
+# archive, whose versions can replace FIPS builds with non-FIPS packages.
+RUN set -e; \
+    fips_pkgs=$(dpkg-query -W -f '${binary:Package} ${Version}\n' \
+        | awk 'tolower($0) ~ /fips/ && $1 !~ /^linux-/ {print $1}'); \
+    if [ -n "$fips_pkgs" ]; then \
+        echo "Holding FIPS packages: $fips_pkgs"; \
+        apt-mark hold $fips_pkgs; \
+    fi
+
+# Enable and bundle the dracut FIPS module in the initramfs.
+COPY 24.04/dracut.conf /etc/dracut.conf.d/kairos-fips.conf
 
 # Copy the custom dracut modules.fips that includes 2 missing modules
 COPY 24.04/modules.fips /tmp/modules.fips
