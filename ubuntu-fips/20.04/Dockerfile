@@ -88,7 +88,6 @@ RUN --mount=type=secret,id=pro-attach-config \
     qemu-guest-agent \
     rsync \
     shared-mime-info \
-    snmpd \
     squashfs-tools \
     sudo \
     systemd \
