@@ -4,15 +4,6 @@ stages:
     - commands:
         - rm /oem/80_stylus.yaml || true
         - grub2-editenv /oem/grubenv set saved_entry=registration
-        # Cloud images are provisioned by reset, not install, and kairos-agent
-        # applies install.grub_options only in its post-install hook. Apply
-        # extra_cmdline here so user-data such as "fips=1" reaches the kernel
-        # command line on the first boot into the active system.
-        - |
-          EXTRA_CMDLINE="$(kairos-agent config get install.grub_options.extra_cmdline 2>/dev/null | head -n1 | sed -e 's/^"//' -e 's/"$//')"
-          if [ -n "$EXTRA_CMDLINE" ] && [ "$EXTRA_CMDLINE" != "null" ]; then
-            grub2-editenv /oem/grubenv set extra_cmdline="$EXTRA_CMDLINE" || true
-          fi
       name: "Set registration grub env entry after reset"
     - if: '[ -e "/run/cos/uki_boot_mode" ] && [ ! -f $STYLUS_ROOT/opt/spectrocloud/state/agent-mode ]'
     - commands:
