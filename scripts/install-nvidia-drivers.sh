@@ -116,6 +116,12 @@ NVIDIA_INSTALL_IMEX="${NVIDIA_INSTALL_IMEX:-true}"
 NVIDIA_INSTALL_CONTAINER_TOOLKIT="${NVIDIA_INSTALL_CONTAINER_TOOLKIT:-false}"
 NVIDIA_REBUILD_INITRD="${NVIDIA_REBUILD_INITRD:-true}"
 GPU_MODULE_SIGNING="${GPU_MODULE_SIGNING:-required}"
+case "${NVIDIA_DRIVER_BRANCH}" in
+    ''|*[!0-9]*) die "NVIDIA_DRIVER_BRANCH must be a numeric driver branch (got: '${NVIDIA_DRIVER_BRANCH}')." ;;
+esac
+if [ "${NVIDIA_DRIVER_BRANCH}" -ge 590 ] && [ "${NVIDIA_USE_CUDA_REPO}" != "true" ]; then
+    die "NVIDIA_DRIVER_BRANCH=${NVIDIA_DRIVER_BRANCH} requires NVIDIA_USE_CUDA_REPO=true; the CUDA repo provides the 590+ driver packages."
+fi
 case "${GPU_MODULE_SIGNING}" in
     required|off) ;;
     *) die "GPU_MODULE_SIGNING must be 'required' or 'off' (got: '${GPU_MODULE_SIGNING}')." ;;
@@ -230,7 +236,7 @@ fi
 #    590 NVIDIA publishes unversioned packages and selects the branch with an
 #    apt pin; nvidia-smi ships in libnvidia-compute, which headless pulls in.
 # ---------------------------------------------------------------------------
-if [ "${NVIDIA_DRIVER_BRANCH}" -ge 590 ] 2>/dev/null; then
+if [ "${NVIDIA_DRIVER_BRANCH}" -ge 590 ]; then
     if [ "${NVIDIA_DRIVER_TYPE}" = "open" ]; then
         HEADLESS_PKG="nvidia-headless-open"
     else
