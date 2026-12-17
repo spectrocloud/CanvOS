@@ -1322,6 +1322,19 @@ base-image:
             fi
         END
 
+        # AIL-1594: PSP 13.0.15 firmware for AMD Instinct MI350P (PCI 1002:75a8).
+        # Ubuntu 24.04's linux-firmware package lacks psp_13_0_15_{sos,ta}.bin, so
+        # the in-tree amdgpu driver fails GPU init on MI350P. Installed on every
+        # non-UKI Ubuntu amd64 image regardless of GPU driver flags (~0.5 MiB,
+        # only amdgpu reads it, so NVIDIA/non-AMD systems are unaffected). Being
+        # in base-image puts it in both the installer ISO and the installed OS.
+        IF [ "$IS_UKI" = "false" ]
+            COPY scripts/install-amdgpu-psp-firmware.sh /tmp/install-amdgpu-psp-firmware.sh
+            RUN chmod 755 /tmp/install-amdgpu-psp-firmware.sh && \
+                /tmp/install-amdgpu-psp-firmware.sh && \
+                rm -f /tmp/install-amdgpu-psp-firmware.sh
+        END
+
         # NVIDIA GPU driver + DKMS kernel modules, built against the now-finalized
         # image kernel. Runs here (not in the Dockerfile) so the kernel is settled
         # first. Reuses install-kernel-headers.sh for ABI-exact headers.
