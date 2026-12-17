@@ -1311,17 +1311,14 @@ base-image:
             # AIL-1594: PSP 13.0.15 firmware for AMD Instinct MI350P (PCI 1002:75a8).
             # Ubuntu 24.04's linux-firmware package lacks psp_13_0_15_{sos,ta}.bin, so
             # the in-tree amdgpu driver fails GPU init on MI350P. Installed on every
-            # non-UKI Ubuntu amd64 image that uses the in-tree driver (~0.5 MiB, only
-            # amdgpu reads it, so NVIDIA/non-AMD systems are unaffected). Must run
-            # BEFORE dracut below so the initrd carries the blobs if amdgpu probes
-            # from initrd. dkms builds are skipped: amdgpu-dkms-firmware / the
-            # pre-built artifact supplies its own firmware later.
-            IF [ "$INSTALL_AMD_GPU_DRIVERS" = "false" ] || [ "$AMDGPU_DRIVER_SOURCE" = "inbox" ]
-                COPY scripts/install-amdgpu-psp-firmware.sh /tmp/install-amdgpu-psp-firmware.sh
-                RUN chmod 755 /tmp/install-amdgpu-psp-firmware.sh && \
-                    /tmp/install-amdgpu-psp-firmware.sh && \
-                    rm -f /tmp/install-amdgpu-psp-firmware.sh
-            END
+            # non-UKI Ubuntu amd64 image (~0.5 MiB, only amdgpu reads it, so
+            # NVIDIA/non-AMD systems are unaffected). Must run BEFORE dracut below so
+            # the initrd carries the blobs if amdgpu probes from initrd. The script
+            # skips any file already present with the expected sha256.
+            COPY scripts/install-amdgpu-psp-firmware.sh /tmp/install-amdgpu-psp-firmware.sh
+            RUN chmod 755 /tmp/install-amdgpu-psp-firmware.sh && \
+                /tmp/install-amdgpu-psp-firmware.sh && \
+                rm -f /tmp/install-amdgpu-psp-firmware.sh
 
             # Skip dracut when FIPS is enabled - the Dockerfile will include custom dracut modules.fips
             IF [ "$FIPS_ENABLED" = "false" ]
