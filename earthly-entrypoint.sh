@@ -3,27 +3,42 @@
 set -ex
 update-ca-certificates
 
-# reference: https://github.com/earthly/earthly/blob/main/earthly-entrypoint.sh
-EARTHLY_DEBUG=${EARTHLY_DEBUG:-false}
-if [ "$EARTHLY_DEBUG" = "true" ]; then
+# CanvOS wrapper entrypoint for the EarthBuild client image.
+#
+# EarthBuild renamed the CLI to `earth` and moved its per-installation state
+# from ~/.earthly to ~/.earth. This script mirrors the image's own
+# /usr/bin/earth-entrypoint.sh, with two CanvOS additions: it refreshes the CA
+# bundle after the certs volume is mounted, and it keeps the /etc/{ca,cert,key}.pem
+# links that the buildkitd configuration expects.
+EARTH_DEBUG=${EARTH_DEBUG:-${EARTHLY_DEBUG:-false}}
+if [ "$EARTH_DEBUG" = "true" ]; then
     set -x
-    export EARTHLY_DEBUG
+    export EARTH_DEBUG
 fi
 
-earthly_config="/etc/.earthly/config.yml"
-if [ ! -f "$earthly_config" ]; then
+# The published image is built with the installation name "earth". Resolve it
+# the same way the CLI does, and keep honouring the pre-rename location for one
+# deprecation cycle so an existing ~/.earthly or /etc/.earthly mount still works.
+earth_installation_name="${EARTH_IMAGE_INSTALLATION_NAME:-earth}"
+earth_config="/etc/.${earth_installation_name}/config.yml"
+earth_config_deprecated="/etc/.earthly/config.yml"
+if [ ! -f "$earth_config" ] && [ -f "$earth_config_deprecated" ]; then
+    earth_config="$earth_config_deprecated"
+fi
+
+if [ ! -f "$earth_config" ]; then
     # Missing config, generate it and use the env vars
     # Do not do both, since that would write to the mounted config
-    mkdir -p "$(dirname $earthly_config)" && touch "$earthly_config"
+    mkdir -p "$(dirname "$earth_config")" && touch "$earth_config"
 
     # Apply global configuration
     if [ -n "$GLOBAL_CONFIG" ]; then
-        earthly --config "$earthly_config" config global "$GLOBAL_CONFIG"
+        earth --config "$earth_config" config global "$GLOBAL_CONFIG"
     fi
 
     # Apply git configuration
     if [ -n "$GIT_CONFIG" ]; then
-        earthly --config $earthly_config config git "$GIT_CONFIG"
+        earth --config "$earth_config" config git "$GIT_CONFIG"
     fi
 fi
 
@@ -42,18 +57,30 @@ if [ -z "$NO_BUILDKIT" ]; then
         fi
 
         # generate certificates
-        earthly --config "$earthly_config" --buildkit-host=tcp://127.0.0.1:8372 bootstrap --certs-hostname="$(hostname)" --no-buildkit --force-certificate-generation
+        earth --config "$earth_config" --buildkit-host=tcp://127.0.0.1:8372 bootstrap --certs-hostname="$(hostname)" --no-buildkit --force-certificate-generation
+
+        earth_certs_dir="${HOME:-/root}/.${earth_installation_name}/certs"
+        if [ ! -d "$earth_certs_dir" ] && [ -d "${HOME:-/root}/.earthly/certs" ]; then
+            earth_certs_dir="${HOME:-/root}/.earthly/certs"
+        fi
+        if [ ! -d "$earth_certs_dir" ]; then
+            echo >&2 "earthly-entrypoint.sh: expected generated certificates in $earth_certs_dir, but that directory does not exist"
+            exit 1
+        fi
+
+        # buildkitd's generated config loads TLS material from this directory.
+        if [ ! -d /etc/earth-certs ] && [ ! -L /etc/earth-certs ]; then
+            ln -s "$earth_certs_dir" /etc/earth-certs
+        fi
 
         if [ ! -f /etc/ca.pem ]; then
-            ln -s /root/.earthly/certs/ca_cert.pem /etc/ca.pem
+            ln -s "$earth_certs_dir/ca_cert.pem" /etc/ca.pem
         fi
-
         if [ ! -f /etc/cert.pem ]; then
-            ln -s /root/.earthly/certs/buildkit_cert.pem /etc/cert.pem
+            ln -s "$earth_certs_dir/buildkit_cert.pem" /etc/cert.pem
         fi
-
         if [ ! -f /etc/key.pem ]; then
-            ln -s /root/.earthly/certs/buildkit_key.pem /etc/key.pem
+            ln -s "$earth_certs_dir/buildkit_key.pem" /etc/key.pem
         fi
 
         export BUILDKIT_TCP_TRANSPORT_ENABLED=true
@@ -69,12 +96,12 @@ if [ -z "$NO_BUILDKIT" ]; then
             tail -f /var/log/buildkitd.log &
         fi
 
-        EARTHLY_BUILDKIT_HOST="tcp://$(hostname):8372" # hostname is not recognized as local for this reason
-        export EARTHLY_BUILDKIT_HOST
+        EARTH_BUILDKIT_HOST="tcp://$(hostname):8372" # hostname is not recognized as local for this reason
+        export EARTH_BUILDKIT_HOST
     else
-        export EARTHLY_BUILDKIT_HOST="$BUILDKIT_HOST"
+        export EARTH_BUILDKIT_HOST="$BUILDKIT_HOST"
     fi
-    ! "$EARTHLY_DEBUG" || echo 1>&2 "Using $EARTHLY_BUILDKIT_HOST as buildkit daemon"
+    ! "$EARTH_DEBUG" || echo 1>&2 "Using $EARTH_BUILDKIT_HOST as buildkit daemon"
 fi
 
 if [ -n "$SRC_DIR" ]; then
@@ -83,12 +110,13 @@ if [ -n "$SRC_DIR" ]; then
     cd "$SRC_DIR"
 fi
 
-if [ -n "$EARTHLY_EXEC_CMD" ]; then
-    export earthly_config
-    exec "$EARTHLY_EXEC_CMD"
+if [ -n "$EARTH_EXEC_CMD" ]; then
+    export earth_config
+    export earthly_config="$earth_config"
+    exec "$EARTH_EXEC_CMD"
     exit 1 # this should never be reached
 fi
 
-# Run earthly with given args.
+# Run earth with given args.
 # Exec so we don't have to trap and manage signal propagation
-exec earthly --config "$earthly_config" "$@"
+exec earth --config "$earth_config" "$@"

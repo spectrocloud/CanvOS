@@ -3,9 +3,9 @@
 If you're facing hard-to-diagnose issues with your custom provider image, you can use the scripts in this directory to obtain verbose Kairos output.
 
 ## Steps
-1. Use earthly to generate an ISO from your CanvOS provider image:
+1. Use the CanvOS wrapper to generate an ISO from your provider image:
     ```
-    earthly +build --PROVIDER_IMAGE=<your_provider_image>  # e.g., oci:tylergillson/ubuntu:k3s-1.26.4-v4.0.4-071c2c23
+    ./earthly.sh +build --PROVIDER_IMAGE=<your_provider_image>  # e.g., oci:tylergillson/ubuntu:k3s-1.26.4-v4.0.4-071c2c23
     ```
     If successful, `build/debug.iso` will be created.
 
