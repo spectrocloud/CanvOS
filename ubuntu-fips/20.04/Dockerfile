@@ -107,19 +107,6 @@ RUN --mount=type=secret,id=pro-attach-config \
     && rm -rf /var/lib/apt/lists/* \
     && pro detach --assume-yes
 
-# Hold the FIPS userspace (libssl, openssl, openssh, libgcrypt, ...). Ubuntu Pro was
-# just detached, so these packages have no repo behind them from here on, and the
-# stock archive carries higher version numbers for the same packages. Any later
-# unattached apt step would otherwise swap them for non-FIPS builds and leave
-# OpenSSL without a FIPS provider, e.g. `apt-get upgrade` in an image built on
-# this one (CanvOS +base-image). Kernel packages are left alone: they have
-# distinct -fips names.
-RUN fips_pkgs=$(dpkg-query -W -f '${binary:Package} ${Version}\n' | awk 'tolower($0) ~ /fips/ && $1 !~ /^linux-/ {print $1}') && \
-    if [ -n "$fips_pkgs" ]; then \
-        echo "Holding FIPS packages:" $fips_pkgs && \
-        apt-mark hold $fips_pkgs; \
-    fi
-
 COPY dracut-broken-iscsi-ubuntu-20.patch /
 RUN cd /usr/lib/dracut/modules.d/95iscsi && patch < /dracut-broken-iscsi-ubuntu-20.patch && rm -rf /dracut-broken-iscsi-ubuntu-20.patch
 
@@ -137,8 +124,7 @@ RUN kernel=$(ls /lib/modules | grep fips | head -n1) && mv /tmp/modules.fips /li
 # --fips is passed here (not at install stage) because Ubuntu PRO has been attached and all
 # FIPS packages (linux-image-fips, openssl, libssl1.1-hmac, etc.) are already installed above.
 # This sets KAIROS_FIPS="true" in /etc/kairos-release so the image is correctly identified
-# as a FIPS build. It does not put fips=1 on the kernel cmdline: the CanvOS Earthfile adds
-# it to /etc/cos/bootargs.cfg when FIPS_ENABLED=true.
+# as a FIPS build. fips=1 on the kernel cmdline must still be set via cloud-config extra_cmdline.
 RUN --mount=type=bind,from=kairos-init,src=/kairos-init,dst=/kairos-init \
     /kairos-init -l debug -s init --fips --version "${KAIROS_VERSION}"
 

@@ -37,19 +37,6 @@ RUN --mount=type=secret,id=pro-attach-config \
     && test -f /usr/lib/x86_64-linux-gnu/ossl-modules/fips.so \
     && pro detach --assume-yes
 
-# Hold the FIPS userspace (libssl, openssl, openssh, libgcrypt, ...). Ubuntu Pro was
-# just detached, so these packages have no repo behind them from here on, and the
-# stock archive carries higher version numbers for the same packages. Any later
-# unattached apt step would otherwise swap them for non-FIPS builds and leave
-# OpenSSL without a FIPS provider: the STIG remediation below (it installs
-# openssh-server), or `apt-get upgrade` in an image built on this one (e.g. CanvOS
-# +base-image). Kernel packages are left alone: they have distinct -fips names.
-RUN fips_pkgs=$(dpkg-query -W -f '${binary:Package} ${Version}\n' | awk 'tolower($0) ~ /fips/ && $1 !~ /^linux-/ {print $1}') && \
-    if [ -n "$fips_pkgs" ]; then \
-        echo "Holding FIPS packages:" $fips_pkgs && \
-        apt-mark hold $fips_pkgs; \
-    fi
-
 # Copy the custom dracut modules.fips that includes 2 missing modules
 COPY 24.04/modules.fips /tmp/modules.fips
 RUN kernel=$(ls /lib/modules | head -n1) && mv /tmp/modules.fips /lib/modules/${kernel}/modules.fips
