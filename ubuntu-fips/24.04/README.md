@@ -27,6 +27,35 @@ SKIP_STIG_BANNER=1 bash build.sh my-fips-stig-nobanner
 
 The STIG remediation installs `auditd` (the `package_audit_installed` rule) and enables it. The shared post-remediation step (`scripts/set-auditd-disk-actions.sh`, also used by the RHEL STIG images) runs after remediation and sets `disk_full_action` and `disk_error_action` to `SYSLOG` and `admin_space_left_action` to `single` in `/etc/audit/auditd.conf`. Existing clusters can apply the same values with the cloud-config workaround in `docs/pe-9043-auditd-workaround.yaml`.
 
+### AIDE audit-tool baseline (PE-10109)
+
+The generated `fix.sh` builds the AIDE database at rule 2, before `auditd` is
+installed at rule 133, and (on 22.04) rewrites the `/usr/sbin/<tool>` rules to
+`/sbin/<tool>`, a symlink AIDE does not follow. The baseline therefore had no
+entry for the audit tools and could not detect a replaced binary.
+
+`aide-baseline.sh` (installed as `/usr/libexec/aide-baseline`, with
+`aide-baseline.service`) owns the database now:
+
+- it writes the six `/usr/sbin/<tool> p+i+n+u+g+s+b+acl+xattrs+sha512` rules and
+  the persistent database paths (`/usr/local/lib/aide`, i.e. COS_PERSISTENT)
+  into `/etc/aide/aide.conf`;
+- `+iso-image` installs the script, unit and OEM hook and runs
+  `aide-baseline --build` after that target's package upgrades and file copies,
+  so the shipped database matches the shipped tools. The creds-based
+  FIPS/STIG base images are intermediates and do not carry the AIDE runtime or
+  database;
+- on an installed node, `aide-baseline.service` rebuilds the database on first
+  boot and after an upgrade (the database survives on COS_PERSISTENT, but the
+  running squashfs inodes/ctimes differ from build-container values), and is a
+  no-op on ordinary reboots. `+iso-image` writes `/usr/lib/aide/build-id`
+  (PE version/tag) and the baseline stamp includes it, so an upgrade rebuilds
+  even when `/etc/kairos-release` is unchanged.
+
+Verify with `sudo aide --check --limit '^/usr/sbin/au'` (0 added entries);
+modifying one of the six binaries must show up as changed.
+
+
 The bundled `fix.sh` carries two kinds of **jammy-aligned** changes:
 
 1. **Explicit comments (Kairos / time sync)** — Rules that install **chrony**, remove **systemd-timesyncd**, or edit **chrony.conf** are commented out with `EXCEPTION (CanvOS/Kairos)` notes, matching the intent of `ubuntu-fips/22.04/fix.sh`, so **kairos-init** can keep enabling **systemd-timesyncd**.
@@ -101,4 +130,4 @@ oscap xccdf generate fix \
   /usr/share/xml/scap/ssg/content/ssg-ubuntu2404-ds.xml
 ```
 
-Then re-apply **CanvOS** edits: comment the Kairos/chrony/timesyncd blocks (see current `fix.sh`), and run **`align-fix-sh-dockerenv.py`** so image-build behavior matches **22.04**.
+Then re-apply **CanvOS** edits: comment the Kairos/chrony/timesyncd blocks (see current `fix.sh`), run **`align-fix-sh-dockerenv.py`** so image-build behavior matches **22.04**, and re-apply the **PE-10109** edits (do not build the AIDE database at rule 2 — `aide-baseline.sh` builds it after `auditd` is installed; on 22.04 also drop the `/sbin/<tool>` block from rule 3).

@@ -1,0 +1,24 @@
+[Unit]
+Description=Rebuild the AIDE baseline for the running Kairos image (PE-10109)
+After=local-fs.target
+Wants=local-fs.target
+# Only on an installed node, and only when COS_PERSISTENT is mounted.
+ConditionPathExists=/usr/local
+ConditionPathExists=!/run/cos/live_mode
+ConditionPathExists=!/run/cos/recovery_mode
+
+[Service]
+# Type=simple so a first-boot rebuild cannot hold multi-user.target hostage;
+# the unit still shows as failed in systemctl if the rebuild fails.
+# RemainAfterExit keeps the unit active after the script exits, so the OEM boot
+# stage and the multi-user wants symlink cannot start it a second time (the
+# second run is a cheap no-op, but this keeps the journal clean).
+Type=simple
+RemainAfterExit=yes
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/usr/libexec/aide-baseline --boot
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target

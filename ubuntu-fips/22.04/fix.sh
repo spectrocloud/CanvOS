@@ -47,22 +47,11 @@ if [ ! -f /.dockerenv ] && [ ! -f /run/.containerenv ]; then
 
 DEBIAN_FRONTEND=noninteractive apt-get install -y "aide"
 
-AIDE_CONFIG=/etc/aide/aide.conf
-DEFAULT_DB_PATH=/var/lib/aide/aide.db
-
-# Fix db path in the config file, if necessary
-if ! grep -q '^database=file:' ${AIDE_CONFIG}; then
-    # replace_or_append gets confused by 'database=file' as a key, so should not be used.
-    #replace_or_append "${AIDE_CONFIG}" '^database=file' "${DEFAULT_DB_PATH}" '@CCENUM@' '%s:%s'
-    echo "database=file:${DEFAULT_DB_PATH}" >> ${AIDE_CONFIG}
-fi
-
-# Fix db out path in the config file, if necessary
-if ! grep -q '^database_out=file:' ${AIDE_CONFIG}; then
-    echo "database_out=file:${DEFAULT_DB_PATH}.new" >> ${AIDE_CONFIG}
-fi
-
-/usr/sbin/aideinit -y -f
+# EXCEPTION (CanvOS/PE-10109): do NOT build the database here. This rule runs
+# long before auditd is installed (rule 133), so a baseline built now has no
+# entry for auditctl/auditd/ausearch/aureport/autrace/augenrules. The database
+# is built by /usr/libexec/aide-baseline as the last step of the image build and
+# on first boot / after every upgrade, into /usr/local/lib/aide.
 
 else
     >&2 echo 'Remediation is not applicable, nothing was done'
@@ -121,42 +110,11 @@ else
 echo "/usr/sbin/augenrules p+i+n+u+g+s+b+acl+xattrs+sha512" >> /etc/aide/aide.conf
 fi
 
-# Needed for default system path
-if grep -i '^.*/sbin/auditctl.*$' /etc/aide/aide.conf; then
-sed -i "s#.*/sbin/auditctl.*#/sbin/auditctl p+i+n+u+g+s+b+acl+xattrs+sha512#" /etc/aide/aide.conf
-else
-echo "/sbin/auditctl p+i+n+u+g+s+b+acl+xattrs+sha512" >> /etc/aide/aide.conf
-fi
-
-if grep -i '^.*/sbin/auditd.*$' /etc/aide/aide.conf; then
-sed -i "s#.*/sbin/auditd.*#/sbin/auditd p+i+n+u+g+s+b+acl+xattrs+sha512#" /etc/aide/aide.conf
-else
-echo "/sbin/auditd p+i+n+u+g+s+b+acl+xattrs+sha512" >> /etc/aide/aide.conf
-fi
-
-if grep -i '^.*/sbin/ausearch.*$' /etc/aide/aide.conf; then
-sed -i "s#.*/sbin/ausearch.*#/sbin/ausearch p+i+n+u+g+s+b+acl+xattrs+sha512#" /etc/aide/aide.conf
-else
-echo "/sbin/ausearch p+i+n+u+g+s+b+acl+xattrs+sha512" >> /etc/aide/aide.conf
-fi
-
-if grep -i '^.*/sbin/aureport.*$' /etc/aide/aide.conf; then
-sed -i "s#.*/sbin/aureport.*#/sbin/aureport p+i+n+u+g+s+b+acl+xattrs+sha512#" /etc/aide/aide.conf
-else
-echo "/sbin/aureport p+i+n+u+g+s+b+acl+xattrs+sha512" >> /etc/aide/aide.conf
-fi
-
-if grep -i '^.*/sbin/autrace.*$' /etc/aide/aide.conf; then
-sed -i "s#.*/sbin/autrace.*#/sbin/autrace p+i+n+u+g+s+b+acl+xattrs+sha512#" /etc/aide/aide.conf
-else
-echo "/sbin/autrace p+i+n+u+g+s+b+acl+xattrs+sha512" >> /etc/aide/aide.conf
-fi
-
-if grep -i '^.*/sbin/augenrules.*$' /etc/aide/aide.conf; then
-sed -i "s#.*/sbin/augenrules.*#/sbin/augenrules p+i+n+u+g+s+b+acl+xattrs+sha512#" /etc/aide/aide.conf
-else
-echo "/sbin/augenrules p+i+n+u+g+s+b+acl+xattrs+sha512" >> /etc/aide/aide.conf
-fi
+# EXCEPTION (CanvOS/PE-10109): the generated script used to append a second set
+# of /sbin/<tool> rules here. /sbin is a symlink to usr/sbin and AIDE does not
+# follow it, and the sed expressions also rewrote the /usr/sbin lines above to
+# /sbin, so all six rules matched nothing. The /usr/sbin rules above are the
+# effective ones; aide-baseline.sh enforces them at image build time.
 
 else
     >&2 echo 'Remediation is not applicable, nothing was done'
