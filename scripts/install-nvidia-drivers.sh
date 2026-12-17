@@ -45,8 +45,8 @@
 # everything into the image. The resulting image needs no network at boot.
 #
 # TUNABLES (environment variables; all optional)
-#   NVIDIA_DRIVER_BRANCH        Driver branch to install (e.g. 550, 580, 595).
-#                               Default: 595  (matches GPU Operator 26.7.x)
+#   NVIDIA_DRIVER_BRANCH        Driver branch to install (e.g. 580, 595, 620).
+#                               Default: 620  (GPU Operator 26.7.x)
 #   NVIDIA_DRIVER_TYPE          "proprietary" | "open"   Default: open
 #                               "open" is REQUIRED on Hopper (H100/H200) and
 #                               Blackwell (RTX PRO 6000 Blackwell, B100, B200,
@@ -108,7 +108,7 @@ die()  { echo "[install-nvidia-drivers] ERROR: $*" >&2; exit 1; }
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
-NVIDIA_DRIVER_BRANCH="${NVIDIA_DRIVER_BRANCH:-595}"
+NVIDIA_DRIVER_BRANCH="${NVIDIA_DRIVER_BRANCH:-620}"
 NVIDIA_DRIVER_TYPE="${NVIDIA_DRIVER_TYPE:-open}"
 NVIDIA_USE_CUDA_REPO="${NVIDIA_USE_CUDA_REPO:-true}"
 NVIDIA_INSTALL_FABRICMANAGER="${NVIDIA_INSTALL_FABRICMANAGER:-true}"
