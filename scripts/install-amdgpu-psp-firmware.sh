@@ -26,7 +26,7 @@ COMMIT="23e6cdf0409383e29d681c8c14cd6ffd0f394f02"
 BASE_URL="https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/amdgpu"
 DEST_DIR="/lib/firmware/amdgpu"
 
-# filename:sha256 (pinned to the blobs in COMMIT; hashes from AIL-1594)
+# filename:sha256 (blobs at COMMIT; hashes verified against upstream@COMMIT)
 FILES=(
     "psp_13_0_15_sos.bin:3b28d53e75a88131155e3931378ac8434eca4880ada9211d3b4e8915b6289583"
     "psp_13_0_15_ta.bin:307637c780b5dafa0f87f68499c0cc054d08afba0eea9b4081541087419606ee"
@@ -54,12 +54,25 @@ for entry in "${FILES[@]}"; do
     fi
 
     log "Downloading ${name} from linux-firmware@${COMMIT} ..."
-    curl -fsSL --retry 3 --retry-delay 2 -o "${tmpdir}/${name}" "${url}" \
-        || die "download failed: ${url}"
-
-    actual="$(sha256sum "${tmpdir}/${name}" | awk '{print $1}')"
+    actual=""
+    for attempt in 1 2 3; do
+        rm -f "${tmpdir}/${name}"
+        if curl -fsSL --proto '=https' --connect-timeout 15 --retry 3 --retry-delay 2 \
+            -o "${tmpdir}/${name}" "${url}"; then
+            actual="$(sha256sum "${tmpdir}/${name}" | awk '{print $1}')"
+            if [ "${actual}" = "${expected}" ]; then
+                break
+            fi
+            log "Attempt ${attempt}: ${name} sha256 mismatch (expected ${expected}, got ${actual})"
+        else
+            log "Attempt ${attempt}: download failed: ${url}"
+        fi
+        if [ "${attempt}" -lt 3 ]; then
+            sleep 2
+        fi
+    done
     [ "${actual}" = "${expected}" ] \
-        || die "${name} sha256 mismatch: expected ${expected}, got ${actual}"
+        || die "could not fetch ${name} with expected sha256 ${expected} from ${url}"
 
     install -m 0644 "${tmpdir}/${name}" "${dest}"
     log "Installed ${dest} (${actual})"

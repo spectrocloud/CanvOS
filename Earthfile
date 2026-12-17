@@ -1308,6 +1308,21 @@ base-image:
                 rm -rf /var/lib/apt/lists/*
             RUN kernel=$(ls /boot/vmlinuz-* | tail -n1) && \
            	ln -sf "${kernel#/boot/}" /boot/vmlinuz
+            # AIL-1594: PSP 13.0.15 firmware for AMD Instinct MI350P (PCI 1002:75a8).
+            # Ubuntu 24.04's linux-firmware package lacks psp_13_0_15_{sos,ta}.bin, so
+            # the in-tree amdgpu driver fails GPU init on MI350P. Installed on every
+            # non-UKI Ubuntu amd64 image that uses the in-tree driver (~0.5 MiB, only
+            # amdgpu reads it, so NVIDIA/non-AMD systems are unaffected). Must run
+            # BEFORE dracut below so the initrd carries the blobs if amdgpu probes
+            # from initrd. dkms builds are skipped: amdgpu-dkms-firmware / the
+            # pre-built artifact supplies its own firmware later.
+            IF [ "$INSTALL_AMD_GPU_DRIVERS" = "false" ] || [ "$AMDGPU_DRIVER_SOURCE" = "inbox" ]
+                COPY scripts/install-amdgpu-psp-firmware.sh /tmp/install-amdgpu-psp-firmware.sh
+                RUN chmod 755 /tmp/install-amdgpu-psp-firmware.sh && \
+                    /tmp/install-amdgpu-psp-firmware.sh && \
+                    rm -f /tmp/install-amdgpu-psp-firmware.sh
+            END
+
             # Skip dracut when FIPS is enabled - the Dockerfile will include custom dracut modules.fips
             IF [ "$FIPS_ENABLED" = "false" ]
                 RUN kernel=$(printf '%s\n' /lib/modules/* | xargs -n1 basename | sort -V | tail -1) && \
@@ -1320,19 +1335,6 @@ base-image:
             RUN if [ ! -f /usr/bin/grub2-editenv ]; then \
                 ln -s /usr/sbin/grub-editenv /usr/bin/grub2-editenv; \
             fi
-        END
-
-        # AIL-1594: PSP 13.0.15 firmware for AMD Instinct MI350P (PCI 1002:75a8).
-        # Ubuntu 24.04's linux-firmware package lacks psp_13_0_15_{sos,ta}.bin, so
-        # the in-tree amdgpu driver fails GPU init on MI350P. Installed on every
-        # non-UKI Ubuntu amd64 image regardless of GPU driver flags (~0.5 MiB,
-        # only amdgpu reads it, so NVIDIA/non-AMD systems are unaffected). Being
-        # in base-image puts it in both the installer ISO and the installed OS.
-        IF [ "$IS_UKI" = "false" ]
-            COPY scripts/install-amdgpu-psp-firmware.sh /tmp/install-amdgpu-psp-firmware.sh
-            RUN chmod 755 /tmp/install-amdgpu-psp-firmware.sh && \
-                /tmp/install-amdgpu-psp-firmware.sh && \
-                rm -f /tmp/install-amdgpu-psp-firmware.sh
         END
 
         # NVIDIA GPU driver + DKMS kernel modules, built against the now-finalized
