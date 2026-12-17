@@ -13,7 +13,8 @@
 #   * build toolchain (gcc, make, dkms, kmod, libc headers)
 #   * kernel headers that match the kernel shipped in the image
 #     (delegated to scripts/install-kernel-headers.sh)
-#   * the NVIDIA driver user-space + `nvidia-smi` (nvidia-utils-*-server)
+#   * the NVIDIA driver user-space + `nvidia-smi` (nvidia-utils-*-server on
+#     branches before 590; libnvidia-compute on 590+)
 #   * the NVIDIA kernel modules (nvidia, nvidia-uvm, nvidia-modeset,
 #     nvidia-drm, nvidia-peermem) built with DKMS against the IMAGE kernel
 #   * nouveau blacklist + nvidia module autoload + nvidia-persistenced
@@ -44,8 +45,8 @@
 # everything into the image. The resulting image needs no network at boot.
 #
 # TUNABLES (environment variables; all optional)
-#   NVIDIA_DRIVER_BRANCH        Driver branch to install (e.g. 550, 570, 580).
-#                               Default: 580  (a data-center production branch)
+#   NVIDIA_DRIVER_BRANCH        Driver branch to install (e.g. 550, 580, 595).
+#                               Default: 595  (matches GPU Operator 26.7.x)
 #   NVIDIA_DRIVER_TYPE          "proprietary" | "open"   Default: open
 #                               "open" is REQUIRED on Hopper (H100/H200) and
 #                               Blackwell (RTX PRO 6000 Blackwell, B100, B200,
@@ -107,7 +108,7 @@ die()  { echo "[install-nvidia-drivers] ERROR: $*" >&2; exit 1; }
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
-NVIDIA_DRIVER_BRANCH="${NVIDIA_DRIVER_BRANCH:-580}"
+NVIDIA_DRIVER_BRANCH="${NVIDIA_DRIVER_BRANCH:-595}"
 NVIDIA_DRIVER_TYPE="${NVIDIA_DRIVER_TYPE:-open}"
 NVIDIA_USE_CUDA_REPO="${NVIDIA_USE_CUDA_REPO:-true}"
 NVIDIA_INSTALL_FABRICMANAGER="${NVIDIA_INSTALL_FABRICMANAGER:-true}"
@@ -224,27 +225,49 @@ fi
 
 # ---------------------------------------------------------------------------
 # 5. Choose driver packages
-#    Headless server packages (no Xorg / GUI). nvidia-utils gives nvidia-smi.
+#    Headless packages (no Xorg / GUI). Branches up to 580 use versioned
+#    package names and a separate nvidia-utils package for nvidia-smi. From
+#    590 NVIDIA publishes unversioned packages and selects the branch with an
+#    apt pin; nvidia-smi ships in libnvidia-compute, which headless pulls in.
 # ---------------------------------------------------------------------------
-if [ "${NVIDIA_DRIVER_TYPE}" = "open" ]; then
-    HEADLESS_PKG="nvidia-headless-${NVIDIA_DRIVER_BRANCH}-server-open"
-else
-    HEADLESS_PKG="nvidia-headless-${NVIDIA_DRIVER_BRANCH}-server"
-fi
-UTILS_PKG="nvidia-utils-${NVIDIA_DRIVER_BRANCH}-server"
-
-log "Installing NVIDIA driver packages: ${HEADLESS_PKG} ${UTILS_PKG}"
-if ! apt-get install -y --no-install-recommends "${HEADLESS_PKG}" "${UTILS_PKG}"; then
-    warn "'${HEADLESS_PKG}' not available; retrying with generic (non-server) branch."
+if [ "${NVIDIA_DRIVER_BRANCH}" -ge 590 ] 2>/dev/null; then
     if [ "${NVIDIA_DRIVER_TYPE}" = "open" ]; then
-        HEADLESS_PKG="nvidia-headless-${NVIDIA_DRIVER_BRANCH}-open"
+        HEADLESS_PKG="nvidia-headless-open"
     else
-        HEADLESS_PKG="nvidia-headless-${NVIDIA_DRIVER_BRANCH}"
+        HEADLESS_PKG="nvidia-headless"
     fi
-    UTILS_PKG="nvidia-utils-${NVIDIA_DRIVER_BRANCH}"
-    apt-get install -y --no-install-recommends "${HEADLESS_PKG}" "${UTILS_PKG}" \
-        || die "failed to install NVIDIA driver packages for branch ${NVIDIA_DRIVER_BRANCH}. \
+    PIN_PKG="nvidia-driver-pinning-${NVIDIA_DRIVER_BRANCH}"
+    log "Installing NVIDIA driver packages: ${HEADLESS_PKG} (pinned to branch ${NVIDIA_DRIVER_BRANCH})"
+    apt-get install -y --no-install-recommends "${PIN_PKG}" \
+        || die "failed to install ${PIN_PKG} for branch ${NVIDIA_DRIVER_BRANCH}."
+    apt-get install -y --no-install-recommends "${HEADLESS_PKG}" \
+        || die "failed to install ${HEADLESS_PKG} for branch ${NVIDIA_DRIVER_BRANCH}."
+    installed="$(dpkg-query -W -f '${Version}' "${HEADLESS_PKG}" 2>/dev/null)"
+    case "${installed}" in
+        "${NVIDIA_DRIVER_BRANCH}".*) ;;
+        *) die "${HEADLESS_PKG} resolved to ${installed:-unknown}, expected branch ${NVIDIA_DRIVER_BRANCH}." ;;
+    esac
+else
+    if [ "${NVIDIA_DRIVER_TYPE}" = "open" ]; then
+        HEADLESS_PKG="nvidia-headless-${NVIDIA_DRIVER_BRANCH}-server-open"
+    else
+        HEADLESS_PKG="nvidia-headless-${NVIDIA_DRIVER_BRANCH}-server"
+    fi
+    UTILS_PKG="nvidia-utils-${NVIDIA_DRIVER_BRANCH}-server"
+
+    log "Installing NVIDIA driver packages: ${HEADLESS_PKG} ${UTILS_PKG}"
+    if ! apt-get install -y --no-install-recommends "${HEADLESS_PKG}" "${UTILS_PKG}"; then
+        warn "'${HEADLESS_PKG}' not available; retrying with generic (non-server) branch."
+        if [ "${NVIDIA_DRIVER_TYPE}" = "open" ]; then
+            HEADLESS_PKG="nvidia-headless-${NVIDIA_DRIVER_BRANCH}-open"
+        else
+            HEADLESS_PKG="nvidia-headless-${NVIDIA_DRIVER_BRANCH}"
+        fi
+        UTILS_PKG="nvidia-utils-${NVIDIA_DRIVER_BRANCH}"
+        apt-get install -y --no-install-recommends "${HEADLESS_PKG}" "${UTILS_PKG}" \
+            || die "failed to install NVIDIA driver packages for branch ${NVIDIA_DRIVER_BRANCH}. \
 Check available branches with: apt-cache search 'nvidia-headless-.*-server'"
+    fi
 fi
 
 # ---------------------------------------------------------------------------
