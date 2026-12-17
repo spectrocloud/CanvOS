@@ -29,6 +29,19 @@ RUN --mount=type=secret,id=pro-attach-config \
     ## && usg fix disa_stig \
     && pro detach --assume-yes
 
+# Hold the FIPS userspace (libssl, openssl, openssh, libgcrypt, ...). Ubuntu Pro was
+# just detached, so these packages have no repo behind them from here on, and the
+# stock archive carries higher version numbers for the same packages. Any later
+# unattached apt step would otherwise swap them for non-FIPS builds and leave
+# OpenSSL without a FIPS provider: the STIG remediation below (it installs
+# openssh-server), or `apt-get upgrade` in an image built on this one (e.g. CanvOS
+# +base-image). Kernel packages are left alone: they have distinct -fips names.
+RUN fips_pkgs=$(dpkg-query -W -f '${binary:Package} ${Version}\n' | awk 'tolower($0) ~ /fips/ && $1 !~ /^linux-/ {print $1}') && \
+    if [ -n "$fips_pkgs" ]; then \
+        echo "Holding FIPS packages:" $fips_pkgs && \
+        apt-mark hold $fips_pkgs; \
+    fi
+
 COPY 22.04/dracut.conf /etc/dracut.conf.d/kairos-fips.conf
 
 # Bundle the Renesas xHCI (USB 3.0) host controller driver into the initramfs so
@@ -52,7 +65,8 @@ RUN chmod +x /tmp/fix.sh /tmp/stig-remediate.sh /tmp/set-auditd-disk-actions.sh 
 # --fips is passed here (not at install stage) because Ubuntu PRO has been attached and all
 # FIPS packages (linux-image-fips, strongswan-hmac, etc.) are already installed above.
 # This sets KAIROS_FIPS="true" in /etc/kairos-release so the image is correctly identified
-# as a FIPS build. fips=1 on the kernel cmdline must still be set via cloud-config extra_cmdline.
+# as a FIPS build. It does not put fips=1 on the kernel cmdline: the CanvOS Earthfile adds
+# it to /etc/cos/bootargs.cfg when FIPS_ENABLED=true.
 RUN --mount=type=bind,from=kairos-init,src=/kairos-init,dst=/kairos-init \
     /kairos-init -l debug -s init --fips --version "${VERSION}"
 
