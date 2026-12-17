@@ -373,8 +373,16 @@ fi
 #    and the unit stays inactive; no kernel side effect, no restart loop.
 # ---------------------------------------------------------------------------
 if [ "${NVIDIA_INSTALL_FABRICMANAGER}" = "true" ]; then
-    FM_PKG="nvidia-fabricmanager-${NVIDIA_DRIVER_BRANCH}"
-    NSCQ_PKG="libnvidia-nscq-${NVIDIA_DRIVER_BRANCH}"
+    if [ "${NVIDIA_DRIVER_BRANCH}" -ge 590 ]; then
+        # Ubuntu multiverse also publishes versioned nvidia-fabricmanager-<branch>
+        # packages that shadow the CUDA repo's virtual names; the unversioned
+        # CUDA names follow the branch pin instead.
+        FM_PKG="nvidia-fabricmanager"
+        NSCQ_PKG="libnvidia-nscq"
+    else
+        FM_PKG="nvidia-fabricmanager-${NVIDIA_DRIVER_BRANCH}"
+        NSCQ_PKG="libnvidia-nscq-${NVIDIA_DRIVER_BRANCH}"
+    fi
     log "Installing ${FM_PKG} + ${NSCQ_PKG} + nvlsm + infiniband-diags ..."
     if apt-get install -y --no-install-recommends \
             "${FM_PKG}" "${NSCQ_PKG}" nvlsm infiniband-diags; then
@@ -424,7 +432,11 @@ fi
 #     inactive, ~10-20 MB image cost.
 # ---------------------------------------------------------------------------
 if [ "${NVIDIA_INSTALL_IMEX}" = "true" ]; then
-    IMEX_PKG="nvidia-imex-${NVIDIA_DRIVER_BRANCH}"
+    if [ "${NVIDIA_DRIVER_BRANCH}" -ge 590 ]; then
+        IMEX_PKG="nvidia-imex"
+    else
+        IMEX_PKG="nvidia-imex-${NVIDIA_DRIVER_BRANCH}"
+    fi
     log "Installing ${IMEX_PKG} (GB200 NVL72 multi-node NVLink Sharp) ..."
     if apt-get install -y --no-install-recommends "${IMEX_PKG}"; then
         systemctl enable nvidia-imex.service 2>/dev/null || true
