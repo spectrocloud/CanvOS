@@ -203,10 +203,14 @@ The CanvOS UEFI GRUB entry uses:
 console=ttyS0,115200n8 console=tty0
 ```
 
-Kernel output reaches SOL. The last `console=` wins for `/dev/console`, so the
-registration UI may only appear on `tty0`. If you never see the registration
-marker, either build an ISO variant with serial last, add an in-band first-boot
-callback, or run with `--require-registration=false`.
+Kernel output reaches SOL. The registration TUI renders on `tty7`, not the
+serial console. Success detection uses two markers: `registration_entry` sees
+the installed-disk GRUB menu show the `Palette eXtended Kubernetes Edge
+Registration` entry (treated as install complete), and `registration_ready`
+requires a serial line with `IP Address: <ipv4>` and an `(F2) Customize` or
+`press F2 to configure` prompt. The ISO's palette-tui drop-in mirrors that line
+to `ttyS0`. If it never appears, tune `--markers` or run with
+`--require-registration=false`.
 
 ## 7. Run one host end to end
 

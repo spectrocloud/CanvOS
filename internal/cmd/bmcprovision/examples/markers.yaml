@@ -7,8 +7,14 @@ markers:
     severity: success
     once: true
     min_state: booting
+  - name: registration_entry
+    pattern: '(?i)(palette\s+e?xtended\s+kubernetes\s+edge\s+registration|menuentry\s+"[^"]*registration[^"]*")'
+    state: installed
+    severity: success
+    once: true
+    min_state: rebooting
   - name: registration_ready
-    pattern: '(?i)registration (mode|code|screen)|scan (the )?qr'
+    pattern: '(?i)((ip\s*address|ip)\s*[:=]\s*\d{1,3}(\.\d{1,3}){3}.*(press\s+f2|\(f2\)|f2\s*(to\s*)?(configure|config))|(press\s+f2|\(f2\)\s*customize).*\d{1,3}(\.\d{1,3}){3})'
     state: registration_ready
     severity: success
     once: true

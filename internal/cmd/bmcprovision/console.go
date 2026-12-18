@@ -38,7 +38,7 @@ const (
 
 var stateRank = map[string]int{
 	StatePending: 0, StateConnecting: 1, StatePreflight: 2, StateMediaInserted: 3,
-	StateBootOverrideSet: 4, StateRebooting: 5, StateBooting: 6, StateInstalling: 7,
+	StateBootOverrideSet: 4, StateBooting: 5, StateInstalling: 6, StateRebooting: 7,
 	StateInstalled: 8, StateDiskBoot: 9, StateRegistrationReady: 10, StateSuccess: 11,
 }
 
@@ -121,14 +121,15 @@ func DefaultMarkers() *MarkerSet {
 		{Name: "installer_started", Pattern: `(?i)(kairos-agent|immucore|stylus-agent|starting palette|install mode)`, State: StateInstalling, Severity: "info", Once: true},
 		{Name: "install_progress", Pattern: `(?i)(installing (the )?(image|system)|writing (the )?image|copying rootfs|extracting|installation in progress|deploying)`, State: StateInstalling, Severity: "info", MinState: StateInstalling},
 		{Name: "install_complete", Pattern: `(?i)(installation (completed|complete|succeeded)|install complete|successfully installed|finished installation|install: done)`, State: StateInstalled, Severity: "success", Once: true, MinState: StateBooting},
-		{Name: "rebooting", Pattern: `(?i)(rebooting|reboot required|systemd-shutdown|powering off|power down)`, State: StateRebooting, Severity: "info", Once: true},
-		{Name: "disk_boot", Pattern: `(?i)(login: *$|reached target .*multi-user|started .*stylus|palette edge registration)`, State: StateDiskBoot, Severity: "info", Once: true, MinState: StateRebooting},
-		{Name: "registration_ready", Pattern: `(?i)(registration mode|register(ing)? (this )?(device|host)|edge host (id|registration)|scan (the )?qr|registration (code|url|screen)|stylus.*registration)`, State: StateRegistrationReady, Severity: "success", Once: true, MinState: StateRebooting},
+		{Name: "rebooting", Pattern: `(?i)(rebooting|reboot required|systemd-shutdown|powering off|power down)`, State: StateRebooting, Severity: "info", Once: true, MinState: StateInstalling},
+		{Name: "registration_entry", Pattern: `(?i)(palette\s+e?xtended\s+kubernetes\s+edge\s+registration|menuentry\s+"[^"]*registration[^"]*")`, State: StateInstalled, Severity: "success", Once: true, MinState: StateRebooting},
+		{Name: "disk_boot", Pattern: `(?i)(login: *$|reached target .*multi-user|welcome to kairos|^\s*palette\s+e?xtended\s+kubernetes\s+edge\s*$)`, State: StateDiskBoot, Severity: "info", Once: true, MinState: StateRebooting},
+		{Name: "registration_ready", Pattern: `(?i)((ip\s*address|ip)\s*[:=]\s*\d{1,3}(\.\d{1,3}){3}.*(press\s+f2|\(f2\)|f2\s*(to\s*)?(configure|config))|(press\s+f2|\(f2\)\s*customize).*\d{1,3}(\.\d{1,3}){3})`, State: StateRegistrationReady, Severity: "success", Once: true, MinState: StateRebooting},
 		{Name: "fail_kernel_panic", Pattern: `(?i)kernel panic`, Severity: "failure", Once: true},
-		{Name: "fail_dracut", Pattern: `(?i)(dracut-initqueue.*timeout|dracut.*failed|failed to mount|mount: .* failed)`, Severity: "failure", Once: true},
+		{Name: "fail_dracut", Pattern: `(?i)(dracut-initqueue.*timeout|dracut.*(FATAL|failed to mount|failed to find root|could not find root)|failed to mount (the )?(root|sysroot)|mount: .* failed)`, Severity: "failure", Once: true},
 		{Name: "fail_no_boot", Pattern: `(?i)(no bootable device|no boot device|boot failed|failed to boot)`, Severity: "failure", Once: true},
-		{Name: "fail_immucore", Pattern: `(?i)(immucore.*(error|failed)|sysroot.*(not found|failed)|cannot mount.*sysroot)`, Severity: "failure", Once: true},
-		{Name: "fail_emergency", Pattern: `(?i)(emergency mode|emergency\.target|entering emergency shell|job .* failed)`, Severity: "failure", Once: true},
+		{Name: "fail_immucore", Pattern: `(?i)(immucore.*(FATAL|FTL|failed to mount|failed to switch)|sysroot.*(not found|failed)|cannot mount.*sysroot|failed to mount.*sysroot)`, Severity: "failure", Once: true},
+		{Name: "fail_emergency", Pattern: `(?i)(emergency mode|emergency\.target|entering emergency shell|dracut-emergency)`, Severity: "failure", Once: true},
 	}}
 	if err := m.Compile(); err != nil {
 		panic(err)
@@ -186,6 +187,7 @@ func NewConsoleWatcher(host string, markers *MarkerSet, redactor *Redactor, logD
 		state:     StatePending,
 		seen:      map[string]bool{},
 		events:    make(chan ConsoleEvent, 1024),
+		done:      make(chan struct{}),
 		logFile:   f,
 		eventFile: ef,
 		logPath:   path,

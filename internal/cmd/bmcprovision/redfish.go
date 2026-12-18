@@ -26,6 +26,8 @@ type RedfishClient struct {
 	Manager      *schemas.Manager
 	VirtualMedia *schemas.VirtualMedia
 	OriginalBoot schemas.Boot
+	IsHPE        bool
+	HPEBootNext  bool
 	Logger       *slog.Logger
 	Redactor     *Redactor
 }
@@ -101,6 +103,13 @@ func (r *RedfishClient) discover(ctx context.Context) error {
 	if err == nil && len(managers) > 0 {
 		r.Manager = managers[0]
 	}
+
+	mfr := strings.ToLower(r.System.Manufacturer)
+	mgrModel := ""
+	if r.Manager != nil {
+		mgrModel = strings.ToLower(r.Manager.Model)
+	}
+	r.IsHPE = strings.Contains(mfr, "hpe") || strings.Contains(mfr, "hewlett") || strings.Contains(mgrModel, "ilo")
 
 	vms := r.virtualMedia(ctx)
 	r.VirtualMedia = pickCDVirtualMedia(vms)
@@ -308,6 +317,35 @@ func (r *RedfishClient) SetOneTimeCDBoot(bootMode string) error {
 	return nil
 }
 
+// SetHPEBootOnNextReset toggles iLO's OEM virtual-media one-time boot flag.
+// HPE allows this with VirtualMediaPriv, unlike the ComputerSystem Boot override.
+func (r *RedfishClient) SetHPEBootOnNextReset(enabled bool) error {
+	if r.VirtualMedia == nil || r.VirtualMedia.ODataID == "" {
+		return errors.New("no virtual media device")
+	}
+	payload := map[string]any{
+		"Oem": map[string]any{
+			"Hpe": map[string]any{
+				"BootOnNextServerReset": enabled,
+			},
+		},
+	}
+	if _, err := r.API.Patch(r.VirtualMedia.ODataID, payload); err != nil {
+		msg := r.Redactor.Redact(err.Error())
+		if !enabled {
+			// If the media is already gone, iLO has cleared the one-time flag too.
+			vms := r.virtualMedia(context.Background())
+			if vm := findVMByID(vms, r.VirtualMedia.ID); vm != nil && (vm.Inserted == nil || !*vm.Inserted) {
+				r.HPEBootNext = false
+				return nil
+			}
+		}
+		return fmt.Errorf("set HPE BootOnNextServerReset=%v: %s", enabled, msg)
+	}
+	r.HPEBootNext = enabled
+	return nil
+}
+
 func (r *RedfishClient) RestoreBoot() error {
 	enabled := r.OriginalBoot.BootSourceOverrideEnabled
 	target := r.OriginalBoot.BootSourceOverrideTarget
@@ -318,15 +356,29 @@ func (r *RedfishClient) RestoreBoot() error {
 	if target == "" {
 		target = schemas.NoneBootSource
 	}
-	boot := schemas.Boot{
-		BootSourceOverrideEnabled: enabled,
-		BootSourceOverrideTarget:  target,
-		BootSourceOverrideMode:    mode,
+	attempts := []schemas.Boot{
+		{
+			BootSourceOverrideEnabled: enabled,
+			BootSourceOverrideTarget:  target,
+			BootSourceOverrideMode:    mode,
+		},
+		{
+			BootSourceOverrideEnabled: enabled,
+			BootSourceOverrideTarget:  target,
+		},
 	}
-	if err := r.System.SetBoot(&boot); err != nil {
-		return fmt.Errorf("restore boot override: %w", errors.New(r.Redactor.Redact(err.Error())))
+	if enabled == schemas.DisabledBootSourceOverrideEnabled {
+		attempts = append(attempts, schemas.Boot{BootSourceOverrideEnabled: enabled})
 	}
-	return nil
+	var lastErr error
+	for _, boot := range attempts {
+		if err := r.System.SetBoot(&boot); err == nil {
+			return nil
+		} else {
+			lastErr = err
+		}
+	}
+	return fmt.Errorf("restore boot override: %w", errors.New(r.Redactor.Redact(lastErr.Error())))
 }
 
 func (r *RedfishClient) PowerState(ctx context.Context) (string, error) {

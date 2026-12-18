@@ -33,6 +33,9 @@ type Config struct {
 	MarkersPath         string
 	IPMIPort            int
 	SOLBaud             int
+	ConsoleBackend      string
+	VSPPort             int
+	SSHKnownHosts       string
 	NoConsole           bool
 	RequireRegistration bool
 	DryRun              bool

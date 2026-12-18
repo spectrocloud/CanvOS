@@ -220,17 +220,13 @@ func runHost(ctx context.Context, cfg *Config, runDir string, h *Host, secrets m
 	}
 
 	if cfg.TestMedia {
+		// Boot override was never changed, so do not restore it here.
 		if err := rc.InsertMedia(hostCtx, iso); err != nil {
 			_ = rc.EjectMedia(context.Background())
-			_ = rc.RestoreBoot()
 			return finish(StatusFailed, StateMediaInserted, false, err)
 		}
 		logger.Info("virtual media reachable; ejecting", "image", redactor.Redact(iso))
 		if err := rc.EjectMedia(hostCtx); err != nil {
-			_ = rc.RestoreBoot()
-			return finish(StatusFailed, StateMediaInserted, false, err)
-		}
-		if err := rc.RestoreBoot(); err != nil {
 			return finish(StatusFailed, StateMediaInserted, false, err)
 		}
 		return finish(StatusPreflightOK, StateMediaInserted, false, nil)
@@ -238,19 +234,32 @@ func runHost(ctx context.Context, cfg *Config, runDir string, h *Host, secrets m
 
 	if err := rc.InsertMedia(hostCtx, iso); err != nil {
 		_ = rc.EjectMedia(context.Background())
-		_ = rc.RestoreBoot()
 		return finish(StatusFailed, StateMediaInserted, false, err)
 	}
 	res.State = StateMediaInserted
 	logger.Info("virtual media inserted", "image", redactor.Redact(iso))
 
-	if err := rc.SetOneTimeCDBoot(h.BootMode); err != nil {
-		_ = rc.EjectMedia(context.Background())
-		_ = rc.RestoreBoot()
-		return finish(StatusFailed, StateBootOverrideSet, false, err)
+	var bootErr error
+	if rc.IsHPE {
+		if err := rc.SetHPEBootOnNextReset(true); err == nil {
+			logger.Info("HPE virtual media boot-on-next-reset enabled")
+		} else {
+			logger.Warn("HPE boot-on-next-reset failed; trying Redfish boot override", "error", redactor.Redact(err.Error()))
+			bootErr = rc.SetOneTimeCDBoot(h.BootMode)
+		}
+	} else {
+		bootErr = rc.SetOneTimeCDBoot(h.BootMode)
+	}
+	if bootErr != nil {
+		_ = cleanupAfterHost(rc, hostDir)
+		return finish(StatusFailed, StateBootOverrideSet, false, bootErr)
 	}
 	res.State = StateBootOverrideSet
-	logger.Info("one-time CD boot set", "mode", h.BootMode)
+	if rc.HPEBootNext {
+		logger.Info("virtual media set as the next boot source")
+	} else {
+		logger.Info("one-time CD boot set", "mode", h.BootMode)
+	}
 
 	// Start SOL before reset so POST, GRUB, and the installer are captured.
 	var watcher *ConsoleWatcher
@@ -264,7 +273,7 @@ func runHost(ctx context.Context, cfg *Config, runDir string, h *Host, secrets m
 			watcher = w
 			solCtx, cancel := context.WithCancel(hostCtx)
 			solDone = make(chan error, 1)
-			sess := &SOLSession{Host: h, Secret: sec, Redactor: redactor, Logger: logger}
+			sess := newConsoleSession(cfg, h, sec, redactor, logger)
 			go func() { solDone <- sess.Run(solCtx, watcher.HandleLine) }()
 			go drainConsoleEvents(watcher, logger)
 			stopSOL = func() {
@@ -408,11 +417,19 @@ func cleanupAfterHost(rc *RedfishClient, hostDir string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	var errs []error
+	hpeBoot := rc.HPEBootNext
+	if hpeBoot {
+		if err := rc.SetHPEBootOnNextReset(false); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	if err := rc.EjectMedia(ctx); err != nil {
 		errs = append(errs, err)
 	}
-	if err := rc.RestoreBoot(); err != nil {
-		errs = append(errs, err)
+	if !hpeBoot {
+		if err := rc.RestoreBoot(); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return joinErrors(errs...)
 }

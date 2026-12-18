@@ -1,6 +1,8 @@
 package main
 
 import (
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -205,8 +207,84 @@ func TestMarkers(t *testing.T) {
 	if got := m.Matches("registration mode", StatePending); len(got) != 0 {
 		t.Fatalf("registration marker should be gated before rebooting: %#v", got)
 	}
-	if got := m.Matches("registration mode", StateRebooting); len(got) == 0 || got[0].Name != "registration_ready" {
-		t.Fatalf("registration marker not matched after reboot: %#v", got)
+	if got := m.Matches("registration mode", StateRebooting); len(got) != 0 {
+		t.Fatalf("old generic registration marker should not match: %#v", got)
+	}
+	// A line from the installed-disk GRUB menu with the Registration entry.
+	grubMenu := `\r      menu.                                                                 Palette eXtended Kubernetes Edge                                            Palette eXtended Kubernetes Edge (fallback)                                 Palette eXtended Kubernetes Edge recovery                                   Palette eXtended Kubernetes Edge state reset (auto)                         Palette eXtended Kubernetes Edge Reset                                     *Palette eXtended Kubernetes Edge Registration`
+	if got := m.Matches(grubMenu, StateRebooting); len(got) == 0 || got[0].Name != "registration_entry" {
+		t.Fatalf("GRUB registration entry not matched: %#v", got)
+	}
+	if got := m.Matches(grubMenu, StateInstalling); len(got) != 0 {
+		t.Fatalf("GRUB registration entry should be gated before reboot: %#v", got)
+	}
+	// A login prompt on the live installer must not be treated as disk boot.
+	livedisk := "[  OK  ] Started remote-shell.service - Stylus Remote Shell."
+	if got := m.Matches(livedisk, StateInstalling); len(got) != 0 {
+		t.Fatalf("live installer remote-shell line should not match disk_boot: %#v", got)
+	}
+	regLine := "Palette Edge registration console: IP Address: 10.0.21.44 (F2) Customize - press F2 to configure"
+	if got := m.Matches(regLine, StateInstalled); len(got) == 0 || got[0].Name != "registration_ready" {
+		t.Fatalf("registration IP+F2 prompt not matched: %#v", got)
+	}
+	for _, bare := range []string{"IP Address: 10.0.21.44", "Press F2 to configure"} {
+		if got := m.Matches(bare, StateInstalled); len(got) != 0 {
+			t.Fatalf("partial registration prompt %q should not match: %#v", bare, got)
+		}
+	}
+	benign := []string{
+		`[   38.419377] immucore[2229]: 2026-12-18T02:26:01Z WRN (conditional) Skip 'Skipping stage (if statement error: failed to run [ -d /oem/userdata ] && [ ! -d /oem/95_userdata ]: exit status 1)' stage name: Datasource handling.Move old datasource to new location`,
+		`[   38.522437] immucore[2229]: 2026-12-18T02:26:01Z ERR Error on file /system/oem/00_datasource.yaml on stage Pull data from provider: no metadata/userdata found`,
+		`[   44.195224] dracut-pre-pivot[2666]: 43.091340 | failed to initialize checkers`,
+	}
+	for _, line := range benign {
+		for _, mk := range m.Matches(line, StateInstalling) {
+			if mk.Severity == "failure" {
+				t.Errorf("benign line matched failure marker %q: %s", mk.Name, line)
+			}
+		}
+	}
+	if got := m.Matches("dracut-initqueue: timeout", StateInstalling); len(got) == 0 {
+		t.Errorf("real dracut timeout not matched")
+	}
+	if got := m.Matches("immucore[2229]: FATAL failed to mount sysroot", StateInstalling); len(got) == 0 {
+		t.Errorf("real immucore failure not matched")
+	}
+}
+
+func TestRegistrationSuccessFlow(t *testing.T) {
+	w, err := NewConsoleWatcher("h1", DefaultMarkers(), NewRedactor(), t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	lines := []string{
+		"Palette eXtended Kubernetes Edge Installer",
+		"kairos-agent[4491]: Processing stage step 'Wipe all local disks before install'",
+		"[  OK  ] Started remote-shell.service - Stylus Remote Shell.",
+		"Dec 18 06:17:29 kairos-agent[4526]: Rebooting node in 5s, press Ctrl+C to cancel",
+		`      menu.    Palette eXtended Kubernetes Edge    Palette eXtended Kubernetes Edge (fallback)    Palette eXtended Kubernetes Edge recovery    Palette eXtended Kubernetes Edge state reset (auto)    Palette eXtended Kubernetes Edge Reset    *Palette eXtended Kubernetes Edge Registration`,
+		"Palette eXtended Kubernetes Edge",
+		"edge-1234 login: ",
+		"IP Address: 10.0.21.44",
+		"IP Address: 10.0.21.44 (F2) Customize - press F2 to configure",
+	}
+	wantStates := []string{
+		StateBooting,
+		StateInstalling,
+		StateInstalling,
+		StateRebooting,
+		StateInstalled,
+		StateDiskBoot,
+		StateDiskBoot,
+		StateDiskBoot,
+		StateRegistrationReady,
+	}
+	for i, line := range lines {
+		w.HandleLine(line)
+		if w.State() != wantStates[i] {
+			t.Fatalf("after line %d (%q): state = %s, want %s", i, line, w.State(), wantStates[i])
+		}
 	}
 }
 
@@ -220,5 +298,63 @@ func TestSanitizeConsole(t *testing.T) {
 func TestSafeName(t *testing.T) {
 	if got := safeName("r670 01/../../etc"); strings.Contains(got, "/") || strings.Contains(got, "..") {
 		t.Errorf("unsafe name %q", got)
+	}
+}
+
+func TestConsoleBackendSelection(t *testing.T) {
+	h := &Host{Hostname: "h1", SOLEnabled: true}
+	sec := &Secret{Username: "u", Password: "p"}
+	red := NewRedactor()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	if got := newConsoleSession(&Config{ConsoleBackend: "ilo-vsp", VSPPort: 2222}, h, sec, red, log); func() bool {
+		v, ok := got.(*VSPSession)
+		return ok && v.Port == 2222
+	}() == false {
+		t.Errorf("ilo-vsp backend not selected")
+	}
+	if _, ok := newConsoleSession(&Config{}, h, sec, red, log).(*SOLSession); !ok {
+		t.Errorf("default backend should be SOLSession")
+	}
+	for _, b := range []string{"ipmi", "ilo-vsp", "vsp", "hpe-vsp", "ssh-vsp", ""} {
+		if !validConsoleBackend(b) {
+			t.Errorf("validConsoleBackend(%q) = false", b)
+		}
+	}
+	if validConsoleBackend("bogus") {
+		t.Errorf("validConsoleBackend(bogus) = true")
+	}
+}
+
+func TestVSPBannerFilter(t *testing.T) {
+	for _, line := range []string{
+		"vsp",
+		"</>hpeiLO->vsp",
+		"Integrated Lights-Out 7",
+		"Starting virtual serial port",
+		"Press 'ESC (' to return to the CLI Session",
+		"Virtual Serial Port Active: COM1",
+	} {
+		if !isVSPBanner(line) {
+			t.Errorf("isVSPBanner(%q) = false", line)
+		}
+	}
+	for _, line := range []string{"Linux version 6.8", "edge-123 login:"} {
+		if isVSPBanner(line) {
+			t.Errorf("isVSPBanner(%q) = true", line)
+		}
+	}
+}
+
+func TestConsoleWatcherClose(t *testing.T) {
+	w, err := NewConsoleWatcher("h1", DefaultMarkers(), NewRedactor(), t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Done() == nil {
+		t.Fatal("Done channel is nil")
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

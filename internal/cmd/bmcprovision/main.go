@@ -62,7 +62,10 @@ Run-wide options (flags override environment):
   --markers             CANVOS_BMC_MARKERS             console marker YAML override
   --ipmi-port           CANVOS_BMC_IPMI_PORT           IPMI/SOL port (default 623)
   --sol-baud            CANVOS_BMC_SOL_BAUD            expected SOL baud (default 115200)
-  --no-console          CANVOS_BMC_NO_CONSOLE          do not capture SOL
+  --no-console          CANVOS_BMC_NO_CONSOLE          do not capture console
+  --console-backend     CANVOS_BMC_CONSOLE_BACKEND     ipmi (default) or ilo-vsp
+  --vsp-port            CANVOS_BMC_VSP_PORT            iLO SSH port for VSP (default 22)
+  --ssh-known-hosts     CANVOS_BMC_SSH_KNOWN_HOSTS     known_hosts file for ilo-vsp
   --require-registration CANVOS_BMC_REQUIRE_REGISTRATION
                                                         require registration marker (default true)
   --dry-run             CANVOS_BMC_DRY_RUN             preflight only
@@ -104,7 +107,10 @@ func runCommand(args []string, preflightOnly bool) int {
 	fs.StringVar(&cfg.MarkersPath, "markers", envOr("CANVOS_BMC_MARKERS", ""), "marker YAML")
 	fs.IntVar(&cfg.IPMIPort, "ipmi-port", envInt("CANVOS_BMC_IPMI_PORT", 623), "IPMI port")
 	fs.IntVar(&cfg.SOLBaud, "sol-baud", envInt("CANVOS_BMC_SOL_BAUD", 115200), "expected SOL baud")
-	fs.BoolVar(&noConsole, "no-console", envBool("CANVOS_BMC_NO_CONSOLE", false), "disable SOL")
+	fs.BoolVar(&noConsole, "no-console", envBool("CANVOS_BMC_NO_CONSOLE", false), "disable console capture")
+	fs.StringVar(&cfg.ConsoleBackend, "console-backend", envOr("CANVOS_BMC_CONSOLE_BACKEND", "ipmi"), "console backend: ipmi or ilo-vsp")
+	fs.IntVar(&cfg.VSPPort, "vsp-port", envInt("CANVOS_BMC_VSP_PORT", 22), "iLO SSH port for VSP")
+	fs.StringVar(&cfg.SSHKnownHosts, "ssh-known-hosts", envOr("CANVOS_BMC_SSH_KNOWN_HOSTS", ""), "known_hosts for ilo-vsp")
 	fs.BoolVar(&requireReg, "require-registration", envBool("CANVOS_BMC_REQUIRE_REGISTRATION", true), "require registration marker")
 	fs.BoolVar(&dryRun, "dry-run", envBool("CANVOS_BMC_DRY_RUN", false), "preflight only")
 	fs.BoolVar(&testMedia, "test-media", envBool("CANVOS_BMC_TEST_MEDIA", false), "insert and eject media without booting")
@@ -143,6 +149,10 @@ func runCommand(args []string, preflightOnly bool) int {
 	}
 	if cfg.Timeout <= 0 {
 		fmt.Fprintln(os.Stderr, "error: --timeout must be positive")
+		return 2
+	}
+	if !validConsoleBackend(cfg.ConsoleBackend) {
+		fmt.Fprintf(os.Stderr, "error: unknown --console-backend %q (use ipmi or ilo-vsp)\n", cfg.ConsoleBackend)
 		return 2
 	}
 	if cfg.Insecure && cfg.CABundle != "" {
@@ -245,7 +255,8 @@ func consoleCommand(args []string) int {
 	fs := flag.NewFlagSet("console", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	var csvPath, secretsPath, only, logDir, logLevel string
-	var ipmiPort int
+	var ipmiPort, vspPort int
+	var consoleBackend, sshKnownHosts string
 	var duration time.Duration
 	var allowLoose bool
 
@@ -255,6 +266,9 @@ func consoleCommand(args []string) int {
 	fs.IntVar(&ipmiPort, "ipmi-port", envInt("CANVOS_BMC_IPMI_PORT", 623), "IPMI port")
 	fs.DurationVar(&duration, "duration", envDuration("CANVOS_BMC_CONSOLE_DURATION", 2*time.Minute), "capture duration")
 	fs.StringVar(&logDir, "log-dir", envOr("CANVOS_BMC_LOG_DIR", "./bmcprovision-runs"), "artifact directory")
+	fs.StringVar(&consoleBackend, "console-backend", envOr("CANVOS_BMC_CONSOLE_BACKEND", "ipmi"), "console backend: ipmi or ilo-vsp")
+	fs.IntVar(&vspPort, "vsp-port", envInt("CANVOS_BMC_VSP_PORT", 22), "iLO SSH port for VSP")
+	fs.StringVar(&sshKnownHosts, "ssh-known-hosts", envOr("CANVOS_BMC_SSH_KNOWN_HOSTS", ""), "known_hosts for ilo-vsp")
 	fs.BoolVar(&allowLoose, "allow-loose-secrets", envBool("CANVOS_BMC_ALLOW_LOOSE_SECRETS", false), "allow loose secret permissions")
 	fs.StringVar(&logLevel, "log-level", envOr("CANVOS_BMC_LOG_LEVEL", "info"), "log level")
 	if err := fs.Parse(args); err != nil {
@@ -271,6 +285,10 @@ func consoleCommand(args []string) int {
 		fmt.Fprintln(os.Stderr, "error: --duration must be positive")
 		return 2
 	}
+	if !validConsoleBackend(consoleBackend) {
+		fmt.Fprintf(os.Stderr, "error: unknown --console-backend %q (use ipmi or ilo-vsp)\n", consoleBackend)
+		return 2
+	}
 
 	logger, err := newLogger(logLevel, os.Stderr)
 	if err != nil {
@@ -278,7 +296,7 @@ func consoleCommand(args []string) int {
 		return 2
 	}
 	redactor := NewRedactor()
-	cfg := Config{IPMIPort: ipmiPort}
+	cfg := Config{IPMIPort: ipmiPort, ConsoleBackend: consoleBackend, VSPPort: vspPort, SSHKnownHosts: sshKnownHosts}
 	hosts, _, err := LoadHosts(csvPath, &cfg)
 	if err != nil {
 		logger.Error("load CSV", "error", err)
@@ -321,7 +339,7 @@ func consoleCommand(args []string) int {
 		}
 		fmt.Printf("=== %s (%s), %s, log: %s\n", h.Hostname, h.Endpoint(), duration, w.LogPath())
 		go drainConsoleEvents(w, logger.With("host", h.Hostname))
-		sess := &SOLSession{Host: h, Secret: sec, Redactor: redactor, Logger: logger.With("host", h.Hostname)}
+		sess := newConsoleSession(&cfg, h, sec, redactor, logger.With("host", h.Hostname))
 		hostCtx, cancel := context.WithTimeout(ctx, duration)
 		err = sess.Run(hostCtx, func(line string) {
 			w.HandleLine(line)
