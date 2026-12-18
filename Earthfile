@@ -1440,6 +1440,16 @@ base-image:
             END
         END
 
+        # PCOM-1452: no non-essential network-listening host services in the appliance image.
+        # Purge snmpd/postfix if present, and mask rpcbind (kept installed since nfs-common
+        # may depend on it; NFSv4 does not need the portmapper) so nothing is listening.
+        RUN export DEBIAN_FRONTEND=noninteractive; \
+            apt-get purge -y snmpd snmp postfix 2>/dev/null || true; \
+            for _u in rpcbind.service rpcbind.socket postfix.service "postfix@.service" snmpd.service; do \
+                ln -sf /dev/null "/etc/systemd/system/$_u"; \
+            done; \
+            rm -rf /var/lib/apt/lists/*
+
         IF [ "$CIS_HARDENING" = "true" ]
             COPY cis-harden/harden.sh /tmp/harden.sh
             RUN /tmp/harden.sh && rm /tmp/harden.sh

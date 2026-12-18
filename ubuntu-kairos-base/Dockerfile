@@ -82,7 +82,6 @@ RUN apt-get update \
     openssh-server \
     parted \
     rsync \
-    snmpd \
     squashfs-tools \
     sudo \
     systemd \
