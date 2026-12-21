@@ -11,6 +11,9 @@ pstore, which keeps the kernel log of crashes that kdump does not capture.
 **Supported images:** Ubuntu **24.04**, `amd64`, GRUB boot, not FIPS, STIG, CIS-hardened or Trusted Boot (UKI).
 kdump is not installed in those four kinds of image. FIPS, STIG and CIS images still get the pstore setting.
 
+kdump does not depend on UEFI: it works on UEFI and legacy BIOS hosts. pstore requires UEFI variables or ACPI ERST;
+on legacy BIOS hardware without ERST, pstore records nothing, but kdump capture works.
+
 | | kdump | pstore |
 |---|---|---|
 | What it keeps | A filtered, compressed copy of kernel memory (`dump.<time>`) and the kernel log (`dmesg.<time>`) | The last ~25 KB of the kernel log |
@@ -31,7 +34,8 @@ install:
 ```
 
 The argument is stored in `/oem/grubenv`, so kdump is armed on every boot afterwards. Nothing is reserved on a host
-that does not carry the argument.
+that does not carry the argument. If the host has encrypted `COS_PERSISTENT` (FDE), use the larger reservation in
+[Sizing](#sizing): 512 MB can OOM-kill `immucore` during the capture boot.
 
 To enable it on a host that is already installed:
 
@@ -100,7 +104,8 @@ of the new image is already armed; no second reboot is needed.
 This stage only runs during an OS image upgrade. If the hosts are already on a provider image with kdump support,
 add the stage in the profile change that upgrades the image, or use the manual `grub2-editenv` steps above. Encrypted
 `COS_OEM` is not supported: GRUB cannot read `/oem/grubenv`, and this stage is written for `COS_OEM` in plain text
-(`COS_PERSISTENT` may be encrypted).
+(`COS_PERSISTENT` may be encrypted). If `COS_PERSISTENT` is encrypted, change the `2G-4G` and `4G-32G` bands in the
+`new=` line to at least `640M` (`768M` recommended); see [Sizing](#sizing).
 
 ## Disable kdump
 
@@ -127,8 +132,16 @@ No memory is reserved afterwards and `kdump-tools.service` is skipped with
 | 128 GB or more | 4 GB |
 
 - A host with exactly 32 GB of RAM falls in the 32-64 GB band.
+- 2 GB is the verified minimum; 3 GB is recommended, because a 2 GB host has only about 1.4 GiB usable after the
+  512 MB reservation.
 - The 2-4 GB band reserves 512 MB, where Ubuntu's own default is 320 MB: the capture kernel is started from a generic
-  initrd that assembles the Kairos root, and 512 MB leaves it enough headroom.
+  initrd that assembles the Kairos root, and 512 MB leaves it enough headroom on hosts with unencrypted persistent
+  storage.
+- **Encrypted `COS_PERSISTENT`:** 512 MB is too small. On a 4 GB host with encrypted `COS_PERSISTENT`, the capture
+  boot OOM-kills `immucore` while it unlocks the persistent partition; the dump still saves, but the override file is
+  not applied. 640 MB is the lowest reservation tested that completes the capture boot cleanly, and 768 MB is
+  recommended for headroom. Use:
+  `crashkernel=2G-4G:768M,4G-32G:768M,32G-64G:1024M,64G-128G:2048M,128G-:4096M`
 - Reserved memory is not available to workloads. Ubuntu enables kdump by default only on hosts with at least 6 GB of
   RAM; on smaller hosts enable it only when you need full dumps.
 - Disk: dumps hold kernel memory only (page cache, tmpfs, the memory of running processes and zero pages are left out),
@@ -230,7 +243,7 @@ crash ./usr/lib/debug/boot/vmlinux-<version> vmcore
 
 pstore is on wherever the firmware supports it: UEFI variables on UEFI hosts, ACPI ERST on servers that provide it.
 Check the backend with `cat /sys/module/pstore/parameters/backend` (`efi_pstore` or `erst`; `(null)` means none).
-Legacy BIOS virtual machines have no backend, so a crash with kdump off leaves no record there.
+Legacy BIOS hosts without ACPI ERST have no backend, so pstore records nothing there; kdump capture still works.
 
 On a panic or an oops the kernel writes the end of its log to firmware storage, and `systemd-pstore` moves it into
 the journal at the next boot. The image ships `/usr/lib/systemd/pstore.conf.d/persist.conf` (`Storage=journal`)
