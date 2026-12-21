@@ -48,7 +48,14 @@ RUN fips_pkgs=$(dpkg-query -W -f '${binary:Package} ${Version}\n' | awk 'tolower
     if [ -n "$fips_pkgs" ]; then \
         echo "Holding FIPS packages:" $fips_pkgs && \
         apt-mark hold $fips_pkgs; \
-    fi
+    fi && \
+    modpkg=$(dpkg-query -W -f '${db:Status-Status} ${binary:Package}\n' 'openssl-fips-module-*' 2>/dev/null | awk '$1=="installed"{sub(/^[^ ]+ /,""); sub(/:.*/,""); print; exit}') && \
+    libpkg=$(dpkg-query -W -f '${db:Status-Status} ${binary:Package}\n' libssl3 libssl3t64 2>/dev/null | awk '$1=="installed"{sub(/^[^ ]+ /,""); sub(/:.*/,""); print; exit}') && \
+    if [ -z "$modpkg" ] || [ -z "$libpkg" ]; then \
+        echo "ERROR: cannot find openssl FIPS module or libssl package to hold" >&2; exit 1; \
+    fi && \
+    echo "Holding OpenSSL with FIPS module:" openssl "$libpkg" "$modpkg" && \
+    apt-mark hold openssl "$libpkg" "$modpkg"
 
 # Copy the custom dracut modules.fips that includes 2 missing modules
 COPY 24.04/modules.fips /tmp/modules.fips
