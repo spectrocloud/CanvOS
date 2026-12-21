@@ -57,6 +57,51 @@ memory is too small for the capture kernel, loading fails but the service still 
 `/usr/lib/systemd/system`, which that command does not count, and it is still started at every boot. Do not use it as
 a check, and do not use `systemctl disable` to turn kdump off: it has no effect. Remove `crashkernel=` instead.
 
+### Enable during an OS upgrade from the OS pack
+
+A host that is upgraded to a provider image with kdump support (CanvOS 4.11 or newer, Ubuntu 24.04 `amd64`, not
+FIPS, STIG, CIS-hardened or Trusted Boot) can be armed from the OS pack as part of the upgrade, instead of editing
+`/oem/grubenv` by hand. Add the `after-upgrade-chroot` stage below to the OS pack values in the same profile change
+that updates `options.system.uri` to the new provider image (for a Palette Edge profile, the `edge-native-byoi` pack):
+
+```yaml
+stages:
+  after-upgrade-chroot:
+    - name: "kdump: add crashkernel to grubenv"
+      files:
+        - path: /tmp/kdump-enable.sh
+          permissions: 0755
+          content: |
+            #!/bin/sh
+            # Add crashkernel= to extra_cmdline in /oem/grubenv on the image that will boot next.
+            # Idempotent, keeps other arguments, and swaps the file in atomically.
+            [ -x /usr/lib/kdump/kdump-merge ] || exit 0
+            [ -f /oem/grubenv ] || exit 0
+            cur=$(grub2-editenv /oem/grubenv list 2>/dev/null | sed -n 's/^extra_cmdline=//p')
+            case " $cur " in *" crashkernel="*) exit 0 ;; esac
+            new="${cur:+$cur }crashkernel=2G-4G:512M,4G-32G:512M,32G-64G:1024M,64G-128G:2048M,128G-:4096M"
+            cp -p /oem/grubenv /oem/grubenv.tmp || exit 0
+            if grub2-editenv /oem/grubenv.tmp set "extra_cmdline=$new"; then
+              sync /oem/grubenv.tmp
+              mv -f /oem/grubenv.tmp /oem/grubenv
+              sync
+            else
+              rm -f /oem/grubenv.tmp
+            fi
+      commands:
+        - /tmp/kdump-enable.sh
+```
+
+The stage runs inside the new image after it is written and before the upgrade reboot, and appends `crashkernel=` to
+any arguments already in `extra_cmdline` (or skips when `crashkernel=` is already present). On images without kdump
+(older provider images, FIPS, STIG, CIS-hardened or Trusted Boot) it exits without changing anything. The first boot
+of the new image is already armed; no second reboot is needed.
+
+This stage only runs during an OS image upgrade. If the hosts are already on a provider image with kdump support,
+add the stage in the profile change that upgrades the image, or use the manual `grub2-editenv` steps above. Encrypted
+`COS_OEM` is not supported: GRUB cannot read `/oem/grubenv`, and this stage is written for `COS_OEM` in plain text
+(`COS_PERSISTENT` may be encrypted).
+
 ## Disable kdump
 
 Remove the `crashkernel=` argument and reboot. If `extra_cmdline` holds other arguments, set it again without
