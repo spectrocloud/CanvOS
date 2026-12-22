@@ -23,14 +23,10 @@ ARG KAIROS_BASE_IMAGE_URL=$SPECTRO_PUB_REPO/edge
 ARG PE_VERSION=v4.10.0-rc.2
 # Kairos release. Also the version component of the base image tags built from
 # base-images/docker-bake.hcl (kairos-init is tagged with the Kairos version).
-ARG KAIROS_VERSION=v4.7.2
+ARG KAIROS_VERSION=v4.7.3
 ARG K3S_FLAVOR_TAG=k3s1
 ARG RKE2_FLAVOR_TAG=rke2r1
-ARG BASE_IMAGE_URL=quay.io/kairos
-# v0.26.2: hybrid MBR+GPT ISO (ESXi/OVMF/SuperMicro BMC) + gcdx64.efi.signed
-# (kairos-sdk v0.25.2). Kairos upstream: AuroraBoot#713, kairos-sdk#0.25.2.
-ARG AURORABOOT_VERSION=v0.26.2
-ARG AURORABOOT_IMAGE=quay.io/kairos/auroraboot:$AURORABOOT_VERSION
+ARG AURORABOOT_IMAGE=quay.io/kairos/auroraboot:$KAIROS_VERSION
 ARG K3S_PROVIDER_VERSION=v4.10.11
 ARG KUBEADM_PROVIDER_VERSION=v4.10.12
 ARG RKE2_PROVIDER_VERSION=v4.10.10
