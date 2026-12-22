@@ -103,9 +103,18 @@ COPY overlay/rhel9/ /
 # Static STIG content (optional): for reproducible releases, run scripts/update-stig-content.sh
 COPY static/ /tmp/stig-static/
 COPY stig-remediate.sh /tmp/stig-remediate.sh
-RUN chmod +x /tmp/stig-remediate.sh && \
+RUN --mount=type=bind,from=scripts,source=set-auditd-disk-actions.sh,target=/tmp/set-auditd-disk-actions.sh \
+  chmod +x /tmp/stig-remediate.sh && \
   /tmp/stig-remediate.sh 2>&1 && \
   rm -f /tmp/stig-remediate.sh
+
+# PE-9043: fail the build if STIG content reintroduces a halting auditd action.
+RUN if [ -f /etc/audit/auditd.conf ] && \
+      grep -qiE '^[[:space:]]*[a-z_]*_action[[:space:]]*=[[:space:]]*HALT([[:space:]]|$)' /etc/audit/auditd.conf; then \
+      echo "PE-9043: halting auditd action present in /etc/audit/auditd.conf" >&2; \
+      grep -inE 'HALT' /etc/audit/auditd.conf >&2 || true; \
+      exit 1; \
+    fi
 
 RUN mkdir -p /etc/luet/repos.conf.d
 ## Clear cache

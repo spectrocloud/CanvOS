@@ -31,11 +31,11 @@ ARG BASE_IMAGE_URL=quay.io/kairos
 # (kairos-sdk v0.25.2). Kairos upstream: AuroraBoot#713, kairos-sdk#0.25.2.
 ARG AURORABOOT_VERSION=v0.26.2
 ARG AURORABOOT_IMAGE=quay.io/kairos/auroraboot:$AURORABOOT_VERSION
-ARG K3S_PROVIDER_VERSION=v4.10.7
-ARG KUBEADM_PROVIDER_VERSION=v4.10.4
-ARG RKE2_PROVIDER_VERSION=v4.10.6
-ARG NODEADM_PROVIDER_VERSION=v4.10.2
-ARG CANONICAL_PROVIDER_VERSION=v4.10.4
+ARG K3S_PROVIDER_VERSION=v4.10.11
+ARG KUBEADM_PROVIDER_VERSION=v4.10.12
+ARG RKE2_PROVIDER_VERSION=v4.10.10
+ARG NODEADM_PROVIDER_VERSION=v4.10.7
+ARG CANONICAL_PROVIDER_VERSION=v4.10.8
 
 # Variables used in the builds. Update for ADVANCED use cases only. Modify in .arg file or via CLI arguments.
 ARG OS_DISTRIBUTION
@@ -82,7 +82,7 @@ ARG UPDATE_KERNEL=false
 # When true, the NVIDIA data-center driver + DKMS kernel modules are baked into the
 # Ubuntu base image so GPU nodes need no host-side network at boot.
 ARG INSTALL_NVIDIA_GPU_DRIVERS=false
-ARG NVIDIA_DRIVER_BRANCH=580
+ARG NVIDIA_DRIVER_BRANCH=620
 ARG NVIDIA_DRIVER_TYPE=open
 ARG NVIDIA_USE_CUDA_REPO=true
 ARG NVIDIA_INSTALL_FABRICMANAGER=true
@@ -113,6 +113,14 @@ ARG AMDGPU_DRIVER_RELEASE=31.40
 # in-buildkit DKMS install (which fails in buildkit's RUN sandbox -- see docs)
 # and simply extracts the pre-built modules + firmware + config drop-ins.
 ARG AMDGPU_ARTIFACT_PATH=""
+# Secure Boot signing of the GPU kernel modules (AMD amdgpu + NVIDIA nvidia*).
+# required (default): the build fails unless every module is signed by the pinned
+# certificate. The key itself is NEVER a build arg: earthly.sh forwards MOK_PRIV /
+# MOK_DER as Earthly secrets (NVIDIA) or signs on the host (AMD) and passes only the
+# public certificate's SHA-256 here. off: unsigned modules (no Secure Boot).
+# See scripts/sign-kernel-modules.sh.
+ARG GPU_MODULE_SIGNING=required
+ARG GPU_MODULE_SIGN_CERT_SHA256=""
 # Default false: amdgpu is intentionally omitted from the initrd (see
 # scripts/install-amdgpu-drivers.sh -- multi-GPU amdgpu init emits enough
 # udev events to blow past dracut-initqueue's udev-settle timeout, dropping
@@ -151,8 +159,9 @@ ARG AUTO_ENROLL_SECUREBOOT_KEYS=false
 ARG UKI_BRING_YOUR_OWN_KEYS=false
 # When UKI_BRING_YOUR_OWN_KEYS=true, set false to skip merging Spectro extension cert into db
 ARG ENROLL_SPECTRO_EXTENSION_CERT=true
-# OCI image (scratch) with palette-sysext-cert.pem; merged into UEFI db during +uki-genkey
-ARG SPECTRO_EXTENSION_CERT_IMAGE=us-east1-docker.pkg.dev/spectro-images/dev/arun/sysext/palette-sysext-cert:latest
+# OCI image (scratch) with the system-extension signing CA
+# (/palette-sysext-cert.pem); merged into UEFI db during +uki-genkey
+ARG SPECTRO_EXTENSION_SIGNING_CA_IMAGE=us-docker.pkg.dev/palette-images/edge/kubernetes/palette-sysext-signing-ca:latest
 
 # palette-sysext OCI image containing the CLI binary + built-in extensions/ tree.
 # Consumed by +palette-sysext-bin and +build-signed-extensions.
@@ -660,7 +669,7 @@ download-sbctl:
 
 spectro-extension-cert:
     ARG ARCH
-    FROM --platform=linux/${ARCH} $SPECTRO_EXTENSION_CERT_IMAGE
+    FROM --platform=linux/${ARCH} $SPECTRO_EXTENSION_SIGNING_CA_IMAGE
     SAVE ARTIFACT /palette-sysext-cert.pem cert.pem
 
 spectro-extension-cert-esl:
@@ -1105,8 +1114,16 @@ provider-image:
         RUN mkdir -p /opt/spectrocloud/bin && \
             curl -L https://github.com/k3s-io/kine/releases/download/v${KINE_VERSION}/kine-amd64 | install -m 755 /dev/stdin /opt/spectrocloud/bin/kine
 
-        # Ensure psql works ootb for the postgres user
-        RUN su postgres -c 'echo "export PERL5LIB=/usr/share/perl/5.34:/etc/perl:/usr/lib/x86_64-linux-gnu/perl5/5.34:/usr/share/perl5:/usr/lib/x86_64-linux-gnu/perl/5.34:/usr/lib/x86_64-linux-gnu/perl-base" > ~/.bash_profile'
+        # Ensure psql works ootb for the postgres user.
+        # postgresql-common >= 294 creates the postgres user via systemd-sysusers and
+        # relies on systemd-tmpfiles to create its home directory; tmpfiles only runs
+        # when systemd is PID 1, which is not the case in this build container. The
+        # home then falls to pg_createcluster and ends up root-owned, so the postgres
+        # user cannot write into it. Make sure the home exists and belongs to postgres
+        # before writing the profile (home path is taken from the passwd entry so this
+        # also covers openSUSE's /var/lib/pgsql).
+        RUN install -d -o postgres -g postgres -m 0755 "$(getent passwd postgres | cut -d: -f6)" && \
+            su postgres -c 'echo "export PERL5LIB=/usr/share/perl/5.34:/etc/perl:/usr/lib/x86_64-linux-gnu/perl5/5.34:/usr/share/perl5:/usr/lib/x86_64-linux-gnu/perl/5.34:/usr/lib/x86_64-linux-gnu/perl-base" > ~/.bash_profile'
 
         # Ensure psql waits for the network to be online
         RUN sed -i 's/After=network.target/After=network-online.target/' /lib/systemd/system/postgresql@.service
@@ -1292,6 +1309,18 @@ base-image:
                 rm -rf /var/lib/apt/lists/*
             RUN kernel=$(ls /boot/vmlinuz-* | tail -n1) && \
            	ln -sf "${kernel#/boot/}" /boot/vmlinuz
+            # AIL-1594: PSP 13.0.15 firmware for AMD Instinct MI350P (PCI 1002:75a8).
+            # Ubuntu 24.04's linux-firmware package lacks psp_13_0_15_{sos,ta}.bin, so
+            # the in-tree amdgpu driver fails GPU init on MI350P. Installed on every
+            # non-UKI Ubuntu amd64 image (~0.5 MiB, only amdgpu reads it, so
+            # NVIDIA/non-AMD systems are unaffected). Must run BEFORE dracut below so
+            # the initrd carries the blobs if amdgpu probes from initrd. The script
+            # skips any file already present with the expected sha256.
+            COPY scripts/install-amdgpu-psp-firmware.sh /tmp/install-amdgpu-psp-firmware.sh
+            RUN chmod 755 /tmp/install-amdgpu-psp-firmware.sh && \
+                /tmp/install-amdgpu-psp-firmware.sh && \
+                rm -f /tmp/install-amdgpu-psp-firmware.sh
+
             # Skip dracut when FIPS is enabled - the Dockerfile will include custom dracut modules.fips
             IF [ "$FIPS_ENABLED" = "false" ]
                 RUN kernel=$(printf '%s\n' /lib/modules/* | xargs -n1 basename | sort -V | tail -1) && \
@@ -1312,16 +1341,56 @@ base-image:
         IF [ "$INSTALL_NVIDIA_GPU_DRIVERS" = "true" ]
             COPY scripts/install-kernel-headers.sh /tmp/install-kernel-headers.sh
             COPY scripts/install-nvidia-drivers.sh /tmp/install-nvidia-drivers.sh
-            RUN chmod 755 /tmp/install-kernel-headers.sh /tmp/install-nvidia-drivers.sh && \
-                NVIDIA_DRIVER_BRANCH="$NVIDIA_DRIVER_BRANCH" \
-                NVIDIA_DRIVER_TYPE="$NVIDIA_DRIVER_TYPE" \
-                NVIDIA_USE_CUDA_REPO="$NVIDIA_USE_CUDA_REPO" \
-                NVIDIA_INSTALL_FABRICMANAGER="$NVIDIA_INSTALL_FABRICMANAGER" \
-                NVIDIA_INSTALL_IMEX="$NVIDIA_INSTALL_IMEX" \
-                NVIDIA_INSTALL_CONTAINER_TOOLKIT="$NVIDIA_INSTALL_CONTAINER_TOOLKIT" \
-                NVIDIA_REBUILD_INITRD="$NVIDIA_REBUILD_INITRD" \
-                /tmp/install-nvidia-drivers.sh && \
-                rm -f /tmp/install-nvidia-drivers.sh /tmp/install-kernel-headers.sh
+            COPY scripts/sign-kernel-modules.sh /tmp/sign-kernel-modules.sh
+            IF [ "$GPU_MODULE_SIGNING" = "off" ]
+                RUN chmod 755 /tmp/install-kernel-headers.sh /tmp/install-nvidia-drivers.sh && \
+                    GPU_MODULE_SIGNING=off \
+                    NVIDIA_DRIVER_BRANCH="$NVIDIA_DRIVER_BRANCH" \
+                    NVIDIA_DRIVER_TYPE="$NVIDIA_DRIVER_TYPE" \
+                    NVIDIA_USE_CUDA_REPO="$NVIDIA_USE_CUDA_REPO" \
+                    NVIDIA_INSTALL_FABRICMANAGER="$NVIDIA_INSTALL_FABRICMANAGER" \
+                    NVIDIA_INSTALL_IMEX="$NVIDIA_INSTALL_IMEX" \
+                    NVIDIA_INSTALL_CONTAINER_TOOLKIT="$NVIDIA_INSTALL_CONTAINER_TOOLKIT" \
+                    NVIDIA_REBUILD_INITRD="$NVIDIA_REBUILD_INITRD" \
+                    /tmp/install-nvidia-drivers.sh && \
+                    rm -f /tmp/install-nvidia-drivers.sh /tmp/install-kernel-headers.sh /tmp/sign-kernel-modules.sh
+            ELSE
+                # Two RUNs, so the signing key never shares a process tree with the
+                # third-party package scripts (NVIDIA / Ubuntu postinst, DKMS) that
+                # the install script executes:
+                #   1. install + build the modules, no key present;
+                #   2. a RUN that signs the built modules in place (extract-sign-
+                #      reinsert) and verifies them. The key arrives as an Earthly
+                #      secret (env var that exists only for that RUN; never a build
+                #      arg, a layer, the cache key or `docker history`).
+                # If MOK_PRIV / MOK_DER are missing, Earthly aborts before RUN 2,
+                # and the helper fails on a missing or mismatched key. Either way
+                # no unsigned image is produced.
+                RUN chmod 755 /tmp/install-kernel-headers.sh /tmp/install-nvidia-drivers.sh && \
+                    GPU_MODULE_SIGNING=required \
+                    GPU_MODULE_SIGNING_DEFERRED=1 \
+                    NVIDIA_DRIVER_BRANCH="$NVIDIA_DRIVER_BRANCH" \
+                    NVIDIA_DRIVER_TYPE="$NVIDIA_DRIVER_TYPE" \
+                    NVIDIA_USE_CUDA_REPO="$NVIDIA_USE_CUDA_REPO" \
+                    NVIDIA_INSTALL_FABRICMANAGER="$NVIDIA_INSTALL_FABRICMANAGER" \
+                    NVIDIA_INSTALL_IMEX="$NVIDIA_INSTALL_IMEX" \
+                    NVIDIA_INSTALL_CONTAINER_TOOLKIT="$NVIDIA_INSTALL_CONTAINER_TOOLKIT" \
+                    NVIDIA_REBUILD_INITRD="$NVIDIA_REBUILD_INITRD" \
+                    /tmp/install-nvidia-drivers.sh && \
+                    rm -f /tmp/install-nvidia-drivers.sh /tmp/install-kernel-headers.sh
+                RUN --secret MOK_PRIV --secret MOK_DER \
+                    kver=$(printf '%s\n' /lib/modules/* | xargs -n1 basename | sort -V | tail -1) && \
+                    find "/lib/modules/${kver}/updates" -name 'nvidia*.ko*' | grep -q . && \
+                    echo "Signing NVIDIA kernel modules for ${kver} (Secure Boot); key supplied as an Earthly secret" && \
+                    GPU_MODULE_SIGN_CERT_SHA256="$GPU_MODULE_SIGN_CERT_SHA256" \
+                    GPU_MODULE_SIGN_STATUS_FILE=/etc/canvos/gpu-module-signing.status \
+                        bash /tmp/sign-kernel-modules.sh sign "${kver}" "/lib/modules/${kver}/updates" && \
+                    GPU_MODULE_SIGN_CERT_SHA256="$GPU_MODULE_SIGN_CERT_SHA256" \
+                        bash /tmp/sign-kernel-modules.sh export-cert /etc/canvos/gpu-module-signer.der && \
+                    GPU_MODULE_SIGN_CERT_FILE=/etc/canvos/gpu-module-signer.der \
+                        bash /tmp/sign-kernel-modules.sh verify "/lib/modules/${kver}/updates" && \
+                    rm -f /tmp/sign-kernel-modules.sh
+            END
         END
 
         # AMD Instinct GPU driver (amdgpu-dkms) + kernel module, built against the
@@ -1335,16 +1404,23 @@ base-image:
             # this stage just extracts the resulting modules + firmware + drop-ins.
             IF [ "$AMDGPU_DRIVER_SOURCE" = "dkms" ] && [ "$AMDGPU_ARTIFACT_PATH" != "" ]
                 COPY scripts/install-amdgpu-drivers.sh /tmp/install-amdgpu-drivers.sh
+                COPY scripts/sign-kernel-modules.sh /tmp/sign-kernel-modules.sh
                 COPY "$AMDGPU_ARTIFACT_PATH" /tmp/amdgpu-artifact.tar.gz
+                # The artifact was signed on the build host (scripts/prebuild-amdgpu-artifact.sh).
+                # No key is needed here: install-amdgpu-drivers.sh verifies every module in the
+                # artifact against the pinned GPU_MODULE_SIGN_CERT_SHA256 and fails the build
+                # if any is unsigned or signed by another key.
                 RUN --privileged \
                     chmod 755 /tmp/install-amdgpu-drivers.sh && \
                     AMDGPU_DRIVER_SOURCE=dkms \
                     AMDGPU_DRIVER_RELEASE="$AMDGPU_DRIVER_RELEASE" \
                     AMDGPU_REBUILD_INITRD="$AMDGPU_REBUILD_INITRD" \
                     AMDGPU_INSTALL_SMI="$AMDGPU_INSTALL_SMI" \
+                    GPU_MODULE_SIGNING="$GPU_MODULE_SIGNING" \
+                    GPU_MODULE_SIGN_CERT_SHA256="$GPU_MODULE_SIGN_CERT_SHA256" \
                     AMDGPU_ARTIFACT_PATH=/tmp/amdgpu-artifact.tar.gz \
                     /tmp/install-amdgpu-drivers.sh && \
-                    rm -f /tmp/install-amdgpu-drivers.sh /tmp/amdgpu-artifact.tar.gz
+                    rm -f /tmp/install-amdgpu-drivers.sh /tmp/amdgpu-artifact.tar.gz /tmp/sign-kernel-modules.sh
             ELSE
                 # inbox mode, OR dkms mode without a pre-built artifact (which
                 # will fail in buildkit's sandbox, but we let install-amdgpu-
@@ -1353,14 +1429,32 @@ base-image:
                 # in-buildkit DKMS path; inbox mode doesn't use it.
                 COPY scripts/install-kernel-headers.sh /tmp/install-kernel-headers.sh
                 COPY scripts/install-amdgpu-drivers.sh /tmp/install-amdgpu-drivers.sh
+                COPY scripts/sign-kernel-modules.sh /tmp/sign-kernel-modules.sh
+                # No key is available here, so in required mode the in-buildkit DKMS path
+                # fails rather than producing unsigned modules. Inbox mode keeps Ubuntu's
+                # own (distro-signed) in-tree driver and is not touched by module signing.
                 RUN --privileged \
                     chmod 755 /tmp/install-kernel-headers.sh /tmp/install-amdgpu-drivers.sh && \
                     AMDGPU_DRIVER_SOURCE="$AMDGPU_DRIVER_SOURCE" \
                     AMDGPU_DRIVER_RELEASE="$AMDGPU_DRIVER_RELEASE" \
                     AMDGPU_REBUILD_INITRD="$AMDGPU_REBUILD_INITRD" \
                     AMDGPU_INSTALL_SMI="$AMDGPU_INSTALL_SMI" \
+                    GPU_MODULE_SIGNING="$GPU_MODULE_SIGNING" \
                     /tmp/install-amdgpu-drivers.sh && \
-                    rm -f /tmp/install-amdgpu-drivers.sh /tmp/install-kernel-headers.sh
+                    rm -f /tmp/install-amdgpu-drivers.sh /tmp/install-kernel-headers.sh /tmp/sign-kernel-modules.sh
+            END
+        END
+
+        # kdump and pstore, Ubuntu 24.04 amd64 only (this sits in the ubuntu + amd64 block).
+        # kdump is not in FIPS/CIS images (hardening disables kdump) or UKI images.
+        IF [ "$OS_VERSION" = "24" ] || [ "$OS_VERSION" = "24.04" ]
+            IF [ "$IS_UKI" = "false" ] && [ "$FIPS_ENABLED" = "false" ] && [ "$CIS_HARDENING" = "false" ]
+                DO +KDUMP_UBUNTU --ARCH=$ARCH --BASE_IMAGE=$BASE_IMAGE
+            END
+            # pstore records to the persistent journal on every non-UKI image, kdump or not
+            # (FIPS, STIG and CIS included).
+            IF [ "$IS_UKI" = "false" ]
+                COPY overlay/pstore/usr /usr
             END
         END
 
@@ -1913,3 +2007,58 @@ UPX:
     COMMAND
     ARG bin
     RUN upx -1 $bin
+
+# makedumpfile for Ubuntu 24.04 kdump images (PE-9067). The archive package supports kernels only
+# up to 6.8.4, so Ubuntu's newer source (1.7.9: up to 7.0) is rebuilt on the image's own base, which
+# keeps the .deb's dependencies matching. Saves the .deb and the newest kernel version it supports.
+makedumpfile-match:
+    ARG ARCH
+    ARG BASE_IMAGE
+    FROM --platform=linux/${ARCH} $BASE_IMAGE
+    ARG MAKEDUMPFILE_SRC_VERSION=1:1.7.9-0ubuntu1
+    # Pins the .dsc; dpkg-source -x checks the size and checksums of every file it lists.
+    ARG MAKEDUMPFILE_DSC_SHA256=6fabf875bf583caf0a918653a6a0a0cbf562eb7a1e1e7966734f2f12a6603639
+    RUN apt-get update && \
+        DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+            ca-certificates curl build-essential dpkg-dev debhelper \
+            libbz2-dev libdw-dev libelf-dev liblzo2-dev zlib1g-dev libzstd-dev
+    WORKDIR /build
+    # Versioned as a backport (~<release>.1spectro1) so it is never mistaken for an archive
+    # package. LTO is off: GCC 13 hits an internal error in lto_main on this package.
+    RUN set -e; . /etc/os-release; \
+        url="https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/makedumpfile/${MAKEDUMPFILE_SRC_VERSION}"; \
+        dsc="makedumpfile_${MAKEDUMPFILE_SRC_VERSION#*:}.dsc"; \
+        curl -fsSL --retry 3 -o "$dsc" "${url}/${dsc}"; \
+        echo "${MAKEDUMPFILE_DSC_SHA256}  ${dsc}" | sha256sum -c -; \
+        for f in $(awk '/^Files:/ { on = 1; next } /^[^ ]/ { on = 0 } on { print $3 }' "$dsc"); do \
+            curl -fsSL --retry 3 -o "$f" "${url}/${f}"; \
+        done; \
+        dpkg-source -x "$dsc" src; cd src; \
+        sed -i '1s/(\([^)]*\))/(\1~'"${VERSION_ID}"'.1spectro1)/' debian/changelog; \
+        DEB_BUILD_MAINT_OPTIONS="optimize=-lto" dpkg-buildpackage -us -uc -b -j"$(nproc)"; \
+        mkdir -p /out; cp ../makedumpfile_*.deb /out/makedumpfile.deb; \
+        sed -n 's/^#define LATEST_VERSION.*KERNEL_VERSION(\([0-9]*\), *\([0-9]*\), *\([0-9]*\)).*/\1.\2.\3/p' \
+            makedumpfile.h > /out/makedumpfile-supported-kernel; \
+        test -s /out/makedumpfile-supported-kernel; cat /out/makedumpfile-supported-kernel
+    SAVE ARTIFACT /out/makedumpfile.deb /makedumpfile.deb
+    SAVE ARTIFACT /out/makedumpfile-supported-kernel /makedumpfile-supported-kernel
+
+# kdump on Ubuntu (PE-9067), run inside the calling image: kdump-tools with the makedumpfile from
+# +makedumpfile-match (the 24.04 archive package supports kernels only up to 6.8.4), the files under
+# overlay/kdump/ubuntu, then build-kdump.sh, which builds the capture initrd and fails the build when
+# the image kernel is newer than the makedumpfile limit. base-image decides which images get it.
+KDUMP_UBUNTU:
+    COMMAND
+    ARG ARCH
+    ARG BASE_IMAGE
+    COPY (+makedumpfile-match/makedumpfile.deb --ARCH=$ARCH --BASE_IMAGE=$BASE_IMAGE) /tmp/makedumpfile.deb
+    COPY (+makedumpfile-match/makedumpfile-supported-kernel --ARCH=$ARCH --BASE_IMAGE=$BASE_IMAGE) /usr/lib/kdump/makedumpfile-supported-kernel
+    RUN apt-get update && \
+        DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+            kdump-tools /tmp/makedumpfile.deb && \
+        rm -rf /var/lib/apt/lists/* /tmp/makedumpfile.deb
+    COPY overlay/kdump/ubuntu/etc /etc
+    COPY overlay/kdump/ubuntu/usr /usr
+    COPY overlay/kdump/ubuntu/build-kdump.sh /tmp/build-kdump.sh
+    RUN chmod 755 /usr/lib/kdump/kdump-merge && \
+        bash /tmp/build-kdump.sh && rm -f /tmp/build-kdump.sh

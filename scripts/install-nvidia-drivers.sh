@@ -13,7 +13,8 @@
 #   * build toolchain (gcc, make, dkms, kmod, libc headers)
 #   * kernel headers that match the kernel shipped in the image
 #     (delegated to scripts/install-kernel-headers.sh)
-#   * the NVIDIA driver user-space + `nvidia-smi` (nvidia-utils-*-server)
+#   * the NVIDIA driver user-space + `nvidia-smi` (nvidia-utils-*-server on
+#     branches before 590; libnvidia-compute on 590+)
 #   * the NVIDIA kernel modules (nvidia, nvidia-uvm, nvidia-modeset,
 #     nvidia-drm, nvidia-peermem) built with DKMS against the IMAGE kernel
 #   * nouveau blacklist + nvidia module autoload + nvidia-persistenced
@@ -44,8 +45,8 @@
 # everything into the image. The resulting image needs no network at boot.
 #
 # TUNABLES (environment variables; all optional)
-#   NVIDIA_DRIVER_BRANCH        Driver branch to install (e.g. 550, 570, 580).
-#                               Default: 580  (a data-center production branch)
+#   NVIDIA_DRIVER_BRANCH        Driver branch to install (e.g. 580, 595, 620).
+#                               Default: 620  (GPU Operator 26.7.x)
 #   NVIDIA_DRIVER_TYPE          "proprietary" | "open"   Default: open
 #                               "open" is REQUIRED on Hopper (H100/H200) and
 #                               Blackwell (RTX PRO 6000 Blackwell, B100, B200,
@@ -82,6 +83,21 @@
 #   NVIDIA_REBUILD_INITRD       "true" to rebuild the initrd so the nouveau
 #                               blacklist takes effect in early boot.
 #                               Default: true
+#   GPU_MODULE_SIGNING          required | off. Default: required. Secure Boot
+#                               module signing (scripts/sign-kernel-modules.sh).
+#                               required: every DKMS-built module under
+#                               /lib/modules/<kver>/updates is signed with the MOK
+#                               key (MOK_PRIV / MOK_DER, passed as Earthly secrets
+#                               and never written into the image) and verified; the
+#                               build FAILS if the key is absent, doesn't match the
+#                               certificate, or any module ends up unsigned.
+#                               off: unsigned modules, which Secure Boot rejects.
+#   GPU_MODULE_SIGN_CERT_SHA256 Pin: SHA-256 of the signing certificate (DER). The
+#                               build fails if MOK_DER is a different certificate.
+#   GPU_MODULE_SIGNING_DEFERRED 1 = the Earthfile signs the modules in a separate,
+#                               later RUN (the key is kept out of this one, which
+#                               executes third-party package scripts), so this
+#                               script neither needs nor uses the key.
 #
 set -u
 
@@ -92,13 +108,41 @@ die()  { echo "[install-nvidia-drivers] ERROR: $*" >&2; exit 1; }
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
-NVIDIA_DRIVER_BRANCH="${NVIDIA_DRIVER_BRANCH:-580}"
+NVIDIA_DRIVER_BRANCH="${NVIDIA_DRIVER_BRANCH:-620}"
 NVIDIA_DRIVER_TYPE="${NVIDIA_DRIVER_TYPE:-open}"
 NVIDIA_USE_CUDA_REPO="${NVIDIA_USE_CUDA_REPO:-true}"
 NVIDIA_INSTALL_FABRICMANAGER="${NVIDIA_INSTALL_FABRICMANAGER:-true}"
 NVIDIA_INSTALL_IMEX="${NVIDIA_INSTALL_IMEX:-true}"
 NVIDIA_INSTALL_CONTAINER_TOOLKIT="${NVIDIA_INSTALL_CONTAINER_TOOLKIT:-false}"
 NVIDIA_REBUILD_INITRD="${NVIDIA_REBUILD_INITRD:-true}"
+GPU_MODULE_SIGNING="${GPU_MODULE_SIGNING:-required}"
+case "${NVIDIA_DRIVER_BRANCH}" in
+    ''|*[!0-9]*) die "NVIDIA_DRIVER_BRANCH must be a numeric driver branch (got: '${NVIDIA_DRIVER_BRANCH}')." ;;
+esac
+if [ "${NVIDIA_DRIVER_BRANCH}" -ge 590 ] && [ "${NVIDIA_USE_CUDA_REPO}" != "true" ]; then
+    die "NVIDIA_DRIVER_BRANCH=${NVIDIA_DRIVER_BRANCH} requires NVIDIA_USE_CUDA_REPO=true; the CUDA repo provides the 590+ driver packages."
+fi
+case "${GPU_MODULE_SIGNING}" in
+    required|off) ;;
+    *) die "GPU_MODULE_SIGNING must be 'required' or 'off' (got: '${GPU_MODULE_SIGNING}')." ;;
+esac
+
+# Secure Boot module signing helper (shared with install-amdgpu-drivers.sh).
+SIGN_HELPER=""
+for _c in "${BASH_SOURCE[0]%/*}/sign-kernel-modules.sh" /tmp/sign-kernel-modules.sh; do
+    [ -r "${_c}" ] && { SIGN_HELPER="${_c}"; break; }
+done
+if [ "${GPU_MODULE_SIGNING}" = "required" ] && [ "${GPU_MODULE_SIGNING_DEFERRED:-0}" = "1" ]; then
+    log "Module signing deferred: the modules are signed by a later build step, not here."
+elif [ "${GPU_MODULE_SIGNING}" = "required" ]; then
+    # Fail before the long driver install, not after it.
+    [ -n "${SIGN_HELPER}" ] || die "GPU_MODULE_SIGNING=required but sign-kernel-modules.sh was not found next to this script or in /tmp."
+    bash "${SIGN_HELPER}" check-key \
+        || die "GPU_MODULE_SIGNING=required but no usable signing key (MOK_PRIV / MOK_DER). \
+Refusing to build NVIDIA modules that Secure Boot would reject."
+else
+    warn "GPU_MODULE_SIGNING=off: NVIDIA modules will be UNSIGNED and rejected under Secure Boot."
+fi
 
 export DEBIAN_FRONTEND=noninteractive
 
@@ -121,6 +165,7 @@ apt-get install -y --no-install-recommends \
     ca-certificates curl wget gnupg \
     build-essential gcc make \
     dkms kmod libc6-dev pkg-config \
+    zstd xz-utils openssl \
     || die "failed to install build toolchain."
 
 # ---------------------------------------------------------------------------
@@ -186,27 +231,49 @@ fi
 
 # ---------------------------------------------------------------------------
 # 5. Choose driver packages
-#    Headless server packages (no Xorg / GUI). nvidia-utils gives nvidia-smi.
+#    Headless packages (no Xorg / GUI). Branches up to 580 use versioned
+#    package names and a separate nvidia-utils package for nvidia-smi. From
+#    590 NVIDIA publishes unversioned packages and selects the branch with an
+#    apt pin; nvidia-smi ships in libnvidia-compute, which headless pulls in.
 # ---------------------------------------------------------------------------
-if [ "${NVIDIA_DRIVER_TYPE}" = "open" ]; then
-    HEADLESS_PKG="nvidia-headless-${NVIDIA_DRIVER_BRANCH}-server-open"
-else
-    HEADLESS_PKG="nvidia-headless-${NVIDIA_DRIVER_BRANCH}-server"
-fi
-UTILS_PKG="nvidia-utils-${NVIDIA_DRIVER_BRANCH}-server"
-
-log "Installing NVIDIA driver packages: ${HEADLESS_PKG} ${UTILS_PKG}"
-if ! apt-get install -y --no-install-recommends "${HEADLESS_PKG}" "${UTILS_PKG}"; then
-    warn "'${HEADLESS_PKG}' not available; retrying with generic (non-server) branch."
+if [ "${NVIDIA_DRIVER_BRANCH}" -ge 590 ]; then
     if [ "${NVIDIA_DRIVER_TYPE}" = "open" ]; then
-        HEADLESS_PKG="nvidia-headless-${NVIDIA_DRIVER_BRANCH}-open"
+        HEADLESS_PKG="nvidia-headless-open"
     else
-        HEADLESS_PKG="nvidia-headless-${NVIDIA_DRIVER_BRANCH}"
+        HEADLESS_PKG="nvidia-headless"
     fi
-    UTILS_PKG="nvidia-utils-${NVIDIA_DRIVER_BRANCH}"
-    apt-get install -y --no-install-recommends "${HEADLESS_PKG}" "${UTILS_PKG}" \
-        || die "failed to install NVIDIA driver packages for branch ${NVIDIA_DRIVER_BRANCH}. \
+    PIN_PKG="nvidia-driver-pinning-${NVIDIA_DRIVER_BRANCH}"
+    log "Installing NVIDIA driver packages: ${HEADLESS_PKG} (pinned to branch ${NVIDIA_DRIVER_BRANCH})"
+    apt-get install -y --no-install-recommends "${PIN_PKG}" \
+        || die "failed to install ${PIN_PKG} for branch ${NVIDIA_DRIVER_BRANCH}."
+    apt-get install -y --no-install-recommends "${HEADLESS_PKG}" \
+        || die "failed to install ${HEADLESS_PKG} for branch ${NVIDIA_DRIVER_BRANCH}."
+    installed="$(dpkg-query -W -f '${Version}' "${HEADLESS_PKG}" 2>/dev/null)"
+    case "${installed}" in
+        "${NVIDIA_DRIVER_BRANCH}".*) ;;
+        *) die "${HEADLESS_PKG} resolved to ${installed:-unknown}, expected branch ${NVIDIA_DRIVER_BRANCH}." ;;
+    esac
+else
+    if [ "${NVIDIA_DRIVER_TYPE}" = "open" ]; then
+        HEADLESS_PKG="nvidia-headless-${NVIDIA_DRIVER_BRANCH}-server-open"
+    else
+        HEADLESS_PKG="nvidia-headless-${NVIDIA_DRIVER_BRANCH}-server"
+    fi
+    UTILS_PKG="nvidia-utils-${NVIDIA_DRIVER_BRANCH}-server"
+
+    log "Installing NVIDIA driver packages: ${HEADLESS_PKG} ${UTILS_PKG}"
+    if ! apt-get install -y --no-install-recommends "${HEADLESS_PKG}" "${UTILS_PKG}"; then
+        warn "'${HEADLESS_PKG}' not available; retrying with generic (non-server) branch."
+        if [ "${NVIDIA_DRIVER_TYPE}" = "open" ]; then
+            HEADLESS_PKG="nvidia-headless-${NVIDIA_DRIVER_BRANCH}-open"
+        else
+            HEADLESS_PKG="nvidia-headless-${NVIDIA_DRIVER_BRANCH}"
+        fi
+        UTILS_PKG="nvidia-utils-${NVIDIA_DRIVER_BRANCH}"
+        apt-get install -y --no-install-recommends "${HEADLESS_PKG}" "${UTILS_PKG}" \
+            || die "failed to install NVIDIA driver packages for branch ${NVIDIA_DRIVER_BRANCH}. \
 Check available branches with: apt-cache search 'nvidia-headless-.*-server'"
+    fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -256,6 +323,32 @@ matching gcc are installed."
 fi
 
 # ---------------------------------------------------------------------------
+# 7b. Secure Boot: sign every DKMS-built module (extract-sign-reinsert in place),
+#     then verify. Runs before depmod / initrd so nothing downstream sees an
+#     unsigned module. DKMS may already have signed with a throw-away key it
+#     generated inside the container; that signature is replaced, because no
+#     firmware trusts it.
+# ---------------------------------------------------------------------------
+if [ "${GPU_MODULE_SIGNING}" = "required" ] && [ "${GPU_MODULE_SIGNING_DEFERRED:-0}" != "1" ]; then
+    log "Signing NVIDIA kernel modules for ${KVER} (Secure Boot) ..."
+    if ! find "${MODDIR}/updates" -name 'nvidia*.ko*' 2>/dev/null | grep -q .; then
+        find "${MODDIR}" -name 'nvidia*.ko*' 2>/dev/null | sed 's/^/    /' >&2
+        die "no nvidia modules under ${MODDIR}/updates to sign. They came from somewhere \
+other than DKMS, and only DKMS-built modules can be signed with our key."
+    fi
+    GPU_MODULE_SIGN_STATUS_FILE=/etc/canvos/gpu-module-signing.status \
+        bash "${SIGN_HELPER}" sign "${KVER}" "${MODDIR}/updates" \
+        || die "GPU MODULE SIGNING: FAILED (nvidia): signing the NVIDIA modules failed. Refusing to produce unsigned GPU modules."
+    mkdir -p /etc/canvos
+    bash "${SIGN_HELPER}" export-cert /etc/canvos/gpu-module-signer.der \
+        || die "could not export the signing certificate."
+    # Belt and braces: re-verify what is actually on disk, from the exported public cert only.
+    GPU_MODULE_SIGN_CERT_FILE=/etc/canvos/gpu-module-signer.der \
+        bash "${SIGN_HELPER}" verify "${MODDIR}/updates" \
+        || die "post-sign verification of the NVIDIA modules failed."
+fi
+
+# ---------------------------------------------------------------------------
 # 8. NVIDIA Fabric Manager + libnvidia-nscq + nvlsm (HGX / NVSwitch systems)
 #    Required on HGX H100/H200, HGX B200, DGX, GB200 for multi-GPU NVLink.
 #    libnvidia-nscq-<branch> is a fabricmanager dep and gets pulled in
@@ -280,8 +373,16 @@ fi
 #    and the unit stays inactive; no kernel side effect, no restart loop.
 # ---------------------------------------------------------------------------
 if [ "${NVIDIA_INSTALL_FABRICMANAGER}" = "true" ]; then
-    FM_PKG="nvidia-fabricmanager-${NVIDIA_DRIVER_BRANCH}"
-    NSCQ_PKG="libnvidia-nscq-${NVIDIA_DRIVER_BRANCH}"
+    if [ "${NVIDIA_DRIVER_BRANCH}" -ge 590 ]; then
+        # Ubuntu multiverse also publishes versioned nvidia-fabricmanager-<branch>
+        # packages that shadow the CUDA repo's virtual names; the unversioned
+        # CUDA names follow the branch pin instead.
+        FM_PKG="nvidia-fabricmanager"
+        NSCQ_PKG="libnvidia-nscq"
+    else
+        FM_PKG="nvidia-fabricmanager-${NVIDIA_DRIVER_BRANCH}"
+        NSCQ_PKG="libnvidia-nscq-${NVIDIA_DRIVER_BRANCH}"
+    fi
     log "Installing ${FM_PKG} + ${NSCQ_PKG} + nvlsm + infiniband-diags ..."
     if apt-get install -y --no-install-recommends \
             "${FM_PKG}" "${NSCQ_PKG}" nvlsm infiniband-diags; then
@@ -331,7 +432,11 @@ fi
 #     inactive, ~10-20 MB image cost.
 # ---------------------------------------------------------------------------
 if [ "${NVIDIA_INSTALL_IMEX}" = "true" ]; then
-    IMEX_PKG="nvidia-imex-${NVIDIA_DRIVER_BRANCH}"
+    if [ "${NVIDIA_DRIVER_BRANCH}" -ge 590 ]; then
+        IMEX_PKG="nvidia-imex"
+    else
+        IMEX_PKG="nvidia-imex-${NVIDIA_DRIVER_BRANCH}"
+    fi
     log "Installing ${IMEX_PKG} (GB200 NVL72 multi-node NVLink Sharp) ..."
     if apt-get install -y --no-install-recommends "${IMEX_PKG}"; then
         systemctl enable nvidia-imex.service 2>/dev/null || true
