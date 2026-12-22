@@ -37,6 +37,9 @@ type HostResult struct {
 	Completed time.Time        `json:"completed_at"`
 	Error     string           `json:"error,omitempty"`
 	LogDir    string           `json:"log_dir"`
+	ISO       string           `json:"iso,omitempty"`
+	WipeDisks *bool            `json:"wipe_disks,omitempty"`
+	OSDisk    string           `json:"install_disk,omitempty"`
 	Preflight *PreflightResult `json:"preflight,omitempty"`
 }
 
@@ -207,11 +210,35 @@ func runHost(ctx context.Context, cfg *Config, runDir string, h *Host, secrets m
 	}
 	logger.Info("preflight ok", "serial", pre.Serial, "model", pre.Model, "power", pre.PowerState, "media", pre.VirtualMediaID)
 
+	if cfg.isoPrep != nil {
+		wipe := h.WipeDisks
+		res.WipeDisks = &wipe
+		res.OSDisk = firstNonEmpty(h.InstallDisk, "auto")
+		if rendered, err := cfg.isoPrep.Render(h); err == nil {
+			_ = os.WriteFile(filepath.Join(hostDir, "install-config.yaml"), rendered, 0o600)
+		}
+	}
+
 	if cfg.DryRun && !cfg.TestMedia {
 		return finish(StatusPreflightOK, StatePreflight, false, nil)
 	}
 
 	iso := firstNonEmpty(h.ISOURI, cfg.ISOURI)
+	if cfg.isoPrep != nil {
+		logger.Info("building per-host ISO", "wipe_disks", h.WipeDisks, "install_disk", firstNonEmpty(h.InstallDisk, "auto"))
+		path, url, err := cfg.isoPrep.Build(hostCtx, h, filepath.Base(runDir), hostDir)
+		if err != nil {
+			return finish(StatusFailed, StatePreflight, false, err)
+		}
+		defer func() {
+			if err := cfg.isoPrep.Remove(path); err != nil {
+				logger.Warn("remove per-host ISO", "path", path, "error", err)
+			}
+		}()
+		iso = url
+		res.ISO = url
+		logger.Info("per-host ISO ready", "image", url)
+	}
 	if iso == "" {
 		return finish(StatusFailed, StatePreflight, false, errors.New("no ISO URL provided (--iso or iso_url column)"))
 	}

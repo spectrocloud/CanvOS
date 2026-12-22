@@ -52,6 +52,17 @@ Run-wide options (flags override environment):
   --csv                 CANVOS_BMC_CSV                 inventory CSV
   --secrets             CANVOS_BMC_SECRETS             YAML/JSON file or directory
   --iso                 CANVOS_BMC_ISO                 ISO URL the BMC will fetch
+  --iso-template        CANVOS_BMC_ISO_TEMPLATE        local CanvOS ISO; build one ISO per host with
+                                                        its wipe_disks and install_disk settings
+  --iso-dir             CANVOS_BMC_ISO_DIR             directory the ISO web server serves
+  --iso-base-url        CANVOS_BMC_ISO_BASE_URL        URL of --iso-dir as the BMC sees it
+  --keep-iso            CANVOS_BMC_KEEP_ISO            keep per-host ISOs after the run
+  --iso-serial-console  CANVOS_BMC_ISO_SERIAL_CONSOLE  add console=ttyS0 to the installed system (default true)
+  --iso-installer-journal CANVOS_BMC_ISO_INSTALLER_JOURNAL
+                                                        stream the installer journal to serial (debug)
+  --iso-debug-user      CANVOS_BMC_ISO_DEBUG_USER      add a local sudo user for console debugging; the
+                                                        password comes from CANVOS_BMC_DEBUG_PASSWORD and is
+                                                        stored in clear text in the per-host ISO (lab only)
   --ca-bundle           CANVOS_BMC_CA_BUNDLE           PEM CA bundle for BMC TLS
   --tls-fingerprint     CANVOS_BMC_TLS_FINGERPRINT     SHA-256 pin (per-host overrides)
   --insecure            CANVOS_BMC_INSECURE            disable TLS verification (lab only)
@@ -76,6 +87,11 @@ Run-wide options (flags override environment):
   --allow-loose-secrets CANVOS_BMC_ALLOW_LOOSE_SECRETS allow secrets files not mode 0600
   --log-level           CANVOS_BMC_LOG_LEVEL           debug, info, warn, error
 
+Per-host install options (CSV, require --iso-template):
+  wipe_disks    yes (default) wipes every local disk before install; no keeps them
+  install_disk  OS disk as a /dev path, for example /dev/sda, /dev/nvme0n1 or
+                /dev/disk/by-id/<id>. Empty lets the installer choose (largest disk).
+
 The tool never reads BMC passwords from the CSV. Put a credential_ref in the CSV
 and the username/password in the secrets file or directory. Credentials are not
 written to logs.
@@ -93,10 +109,18 @@ func runCommand(args []string, preflightOnly bool) int {
 	fs.SetOutput(os.Stderr)
 	var only, retryStatus string
 	var insecure, noConsole, requireReg, retryFailed, dryRun, testMedia, allowLoose bool
+	var keepISO, isoSerial, isoJournal bool
 
 	fs.StringVar(&cfg.CSVPath, "csv", envOr("CANVOS_BMC_CSV", ""), "inventory CSV")
 	fs.StringVar(&cfg.SecretsPath, "secrets", envOr("CANVOS_BMC_SECRETS", ""), "secrets file or directory")
 	fs.StringVar(&cfg.ISOURI, "iso", envOr("CANVOS_BMC_ISO", ""), "ISO URL")
+	fs.StringVar(&cfg.ISOTemplate, "iso-template", envOr("CANVOS_BMC_ISO_TEMPLATE", ""), "template ISO for per-host ISOs")
+	fs.StringVar(&cfg.ISODir, "iso-dir", envOr("CANVOS_BMC_ISO_DIR", ""), "directory served to the BMCs")
+	fs.StringVar(&cfg.ISOBaseURL, "iso-base-url", envOr("CANVOS_BMC_ISO_BASE_URL", ""), "URL of --iso-dir")
+	fs.BoolVar(&keepISO, "keep-iso", envBool("CANVOS_BMC_KEEP_ISO", false), "keep per-host ISOs")
+	fs.BoolVar(&isoSerial, "iso-serial-console", envBool("CANVOS_BMC_ISO_SERIAL_CONSOLE", true), "add serial console to installed system")
+	fs.BoolVar(&isoJournal, "iso-installer-journal", envBool("CANVOS_BMC_ISO_INSTALLER_JOURNAL", false), "stream installer journal to serial")
+	fs.StringVar(&cfg.ISODebugUser, "iso-debug-user", envOr("CANVOS_BMC_ISO_DEBUG_USER", ""), "debug login added to the installed system")
 	fs.StringVar(&cfg.CABundle, "ca-bundle", envOr("CANVOS_BMC_CA_BUNDLE", ""), "CA bundle")
 	fs.StringVar(&cfg.TLSFingerprint, "tls-fingerprint", envOr("CANVOS_BMC_TLS_FINGERPRINT", ""), "TLS SHA-256 pin")
 	fs.BoolVar(&insecure, "insecure", envBool("CANVOS_BMC_INSECURE", false), "disable TLS verification")
@@ -133,6 +157,10 @@ func runCommand(args []string, preflightOnly bool) int {
 	cfg.DryRun = dryRun
 	cfg.TestMedia = testMedia
 	cfg.AllowLooseSecrets = allowLoose
+	cfg.KeepISO = keepISO
+	cfg.ISOSerialConsole = isoSerial
+	cfg.ISOInstallerJournal = isoJournal
+	cfg.ISODebugPassword = os.Getenv("CANVOS_BMC_DEBUG_PASSWORD")
 	cfg.Only = splitList(only)
 	cfg.RetryStatuses = splitList(retryStatus)
 	if preflightOnly {
@@ -197,6 +225,51 @@ func runCommand(args []string, preflightOnly bool) int {
 	if len(hosts) == 0 {
 		logger.Error("no hosts selected")
 		return 2
+	}
+
+	if cfg.ISOTemplate != "" || cfg.ISODir != "" || cfg.ISOBaseURL != "" {
+		prep, err := NewISOPrep(context.Background(), cfg.ISOTemplate, cfg.ISODir, cfg.ISOBaseURL)
+		if err != nil {
+			logger.Error("ISO template", "error", err)
+			return 2
+		}
+		prep.Keep = cfg.KeepISO
+		prep.SerialConsole = cfg.ISOSerialConsole
+		prep.InstallerJournal = cfg.ISOInstallerJournal
+		if err := ValidateDebugUser(cfg.ISODebugUser, cfg.ISODebugPassword); err != nil {
+			logger.Error("ISO debug user", "error", err)
+			return 2
+		}
+		prep.DebugUser = cfg.ISODebugUser
+		prep.DebugPassword = cfg.ISODebugPassword
+		if cfg.ISODebugUser != "" {
+			logger.Warn("debug user enabled; its password is stored in clear text in the per-host ISO and install-config.yaml", "user", cfg.ISODebugUser)
+		}
+		for _, h := range hosts {
+			if h.Skip {
+				continue
+			}
+			if h.ISOURI != "" {
+				logger.Error("iso_url column cannot be combined with --iso-template", "host", h.Hostname)
+				return 2
+			}
+			if _, err := prep.Render(h); err != nil {
+				logger.Error("render install config", "host", h.Hostname, "error", err)
+				return 2
+			}
+			if !h.WipeDisks {
+				logger.Warn("wipe_disks=no: other disks keep their data; old COS_* labels on them can make GRUB boot the wrong disk", "host", h.Hostname)
+			}
+			logger.Info("install options", "host", h.Hostname, "wipe_disks", h.WipeDisks, "install_disk", firstNonEmpty(h.InstallDisk, "auto"))
+		}
+		cfg.isoPrep = prep
+	} else {
+		for _, h := range hosts {
+			if !h.Skip && (h.InstallDisk != "" || h.WipeDisksSet) {
+				logger.Error("install_disk and wipe_disks need --iso-template, --iso-dir and --iso-base-url; with a plain --iso the ISO's own config decides", "host", h.Hostname)
+				return 2
+			}
+		}
 	}
 
 	if cfg.RetryFailed {

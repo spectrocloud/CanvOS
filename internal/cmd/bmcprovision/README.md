@@ -96,9 +96,9 @@ table.
 The CSV has one row per server. Credentials are never in the CSV.
 
 ```csv
-hostname,serial,bmc_host,bmc_port,credential_ref,model,iso_url,boot_mode,sol_enabled,sol_baud,nic_mac,install_disk
-tmo-site1-r670-01,7XK2Y93,fd00:10:20::15,443,site1-bmc-01,PowerEdge R670,,uefi,true,115200,aa:bb:cc:dd:ee:01,/dev/boss-os
-tmo-site1-r670-02,7XK2Y94,[fd00:10:20::16]:443,443,site1-bmc-02,PowerEdge R670,,uefi,true,115200,aa:bb:cc:dd:ee:02,/dev/boss-os
+hostname,serial,bmc_host,bmc_port,credential_ref,model,iso_url,boot_mode,sol_enabled,sol_baud,nic_mac,wipe_disks,install_disk
+tmo-site1-r670-01,7XK2Y93,fd00:10:20::15,443,site1-bmc-01,PowerEdge R670,,uefi,true,115200,aa:bb:cc:dd:ee:01,yes,/dev/disk/by-id/nvme-Dell_BOSS-N1_CN0ABC123
+tmo-site1-r670-02,7XK2Y94,[fd00:10:20::16]:443,443,site1-bmc-02,PowerEdge R670,,uefi,true,115200,aa:bb:cc:dd:ee:02,no,/dev/sda
 ```
 
 | Column | Required | Notes |
@@ -118,7 +118,8 @@ tmo-site1-r670-02,7XK2Y94,[fd00:10:20::16]:443,443,site1-bmc-02,PowerEdge R670,,
 | `timeout_min` | no | Per-host timeout. Defaults to `--timeout` (90m). |
 | `skip` | no | Exclude the row from the batch. |
 | `nic_mac` | no | Reserved for the PXE path and reporting. |
-| `install_disk` | no | Reserved metadata; the install disk is baked into the ISO/user-data. |
+| `wipe_disks` | no | Default `yes`: wipe every local disk before install. `no` keeps the other disks. Needs `--iso-template`. Aliases: `wipe_all_disks`, `wipe`. |
+| `install_disk` | no | OS disk as a `/dev` path, for example `/dev/sda`, `/dev/nvme0n1` or `/dev/disk/by-id/<id>`. Only letters, digits, `_` and `-` are allowed in each path segment. Empty lets the installer pick the largest disk. Needs `--iso-template`. Aliases: `os_disk`, `target_disk`. |
 | `site`, `rack`, `notes` | no | Reporting only. |
 
 Unknown columns produce a warning. Duplicate hostnames or serials are rejected.
@@ -257,6 +258,8 @@ run to a fresh `runs/<run-id>/results.csv` instead of overwriting the input.
 - The registration markers are heuristics until validated on the real ISO. Keep
   the raw `sol.log`.
 - No PXE/iPXE transport in this version.
-- No per-host ISO generation. The CSV `install_disk` is metadata only.
+- `wipe_disks` and `install_disk` need `--iso-template`: the tool builds one ISO
+  per host with `xorriso`, so the tool host needs `xorriso` and about 2 GB of
+  free space per concurrent host in `--iso-dir`.
 - `ipmitool` is an external dependency. A native Go SOL backend can replace it
   later without changing the state machine.

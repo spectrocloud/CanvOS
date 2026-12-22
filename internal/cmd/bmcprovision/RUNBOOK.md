@@ -85,6 +85,52 @@ r670-01,7XK2Y93,fd00:10:20::15,443,site1-bmc-01,PowerEdge R670,,uefi,true,115200
 The `serial` check is your safety net. If the BMC reports a different serial,
 the tool refuses to touch that host.
 
+### Disk wipe and OS disk
+
+Two optional columns control the install target:
+
+```csv
+hostname,serial,bmc_host,credential_ref,wipe_disks,install_disk
+r670-01,7XK2Y93,fd00:10:20::15,site1-bmc-01,yes,/dev/disk/by-id/nvme-Dell_BOSS-N1_CN0ABC123
+r670-02,7XK2Y94,fd00:10:20::16,site1-bmc-02,no,/dev/sda
+```
+
+- `wipe_disks`: `yes` (default when blank) wipes every local disk before the
+  installer partitions. `no` leaves other disks alone. If an old Palette/Kairos
+  install remains on another disk, its `COS_*` labels can make GRUB boot the
+  wrong disk, so only use `no` on hosts with data you must keep.
+- `install_disk`: the OS disk as a `/dev` path. It goes straight into the
+  Kairos `install.device` setting.
+  - `/dev/sda` or `/dev/nvme0n1` work, but kernel names can change between
+    boots. On the HPE DL380a lab box the NS204i boot device moved between
+    `nvme0n1`, `nvme1n1` and `nvme4n1` across reboots.
+  - `/dev/disk/by-id/<id>` is stable and preferred. Find it once from any Linux
+    boot on the server with `ls -l /dev/disk/by-id/`, for example
+    `/dev/disk/by-id/nvme-HPE_NS204i-u_Gen11_Boot_Controller_PYWWC0A6KLT0VJ`.
+  - Kairos rejects path segments with characters other than letters, digits,
+    `_` and `-`, so `nvme-eui.<hex>` style links cannot be used. Pick the
+    model and serial link instead.
+  - blank lets the installer pick the largest disk
+
+The live installer logs `bmcprovision: installing to /dev/<name> (...)` on serial
+with size, model and serial before the wipe. If the path is not a whole disk on
+that host, it prints `bmcprovision: ERROR install disk ...` with the disk list
+and powers off before any wipe or partition.
+
+These columns need a per-host ISO, so pass a local template ISO, the directory
+your ISO web server serves, and its URL as the BMC sees it:
+
+```bash
+--iso-template ./palette-edge-installer.iso \
+--iso-dir /srv/iso \
+--iso-base-url https://10.0.21.100:18443
+```
+
+The tool writes `bmcprov-<run-id>-<host>.iso` into `--iso-dir`, uses it for that
+host, and deletes it after the run unless `--keep-iso` is set. Each ISO is about
+2 GB, so plan free space for `--concurrency` hosts. The rendered installer config
+is saved as `install-config.yaml` in the host's run directory.
+
 `bmc_host` accepts:
 
 - `10.20.30.40`
@@ -143,7 +189,8 @@ Equivalent flags:
   --iso https://repo.site1.example/edge/1.2.3/edge-installer.iso
 ```
 
-If every CSV row has an `iso_url`, `--iso` is optional.
+If every CSV row has an `iso_url`, `--iso` is optional. With `--iso-template`,
+`--iso` and `iso_url` are not used.
 
 For a self-signed BMC certificate, use one of:
 
@@ -285,6 +332,9 @@ for argument, CSV, or secrets errors.
 | `another SOL session is already active` | Close the iDRAC web console or another `ipmitool sol activate`, then retry. |
 | `ipmitool not found in PATH` | Install `ipmitool`, or use `--no-console` with `--require-registration=false`. |
 | Registration never appears | Confirm the registration UI writes to `ttyS0`. Use `console` to inspect raw output, tune `--markers`, or accept `success_unverified`. |
+| `bmcprovision: ERROR install disk ... is not a disk on this host` | The `install_disk` path does not exist or is a partition. `sol.log` lists the disks. Fix the CSV and retry. |
+| Installer exits early, `sol.log` shows `install.device: Does not match pattern` | `install_disk` has characters Kairos rejects. Use a `/dev/disk/by-id/` link made of letters, digits, `_` and `-`. |
+| `xorriso not found in PATH` | Install `xorriso` on the tool host, or drop `--iso-template` and use a prebuilt `--iso`. |
 | `serial mismatch` | The CSV row points at the wrong BMC or the serial is stale. Fix the CSV; do not bypass the check. |
 | Account locked out | Do not retry 401s. Unlock the iDRAC account, fix the secret, then retry. |
 

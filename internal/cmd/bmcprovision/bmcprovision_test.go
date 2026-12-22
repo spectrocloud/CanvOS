@@ -56,9 +56,9 @@ func TestBuildEndpoint(t *testing.T) {
 func TestLoadHosts(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "hosts.csv")
-	csv := `hostname,serial,bmc_host,bmc_port,credential_ref,model,iso_url,sol_enabled,nic_mac,install_disk
-r670-01,ABC123,fd00::15,443,site-a,PowerEdge R670,,true,aa:bb:cc:dd:ee:ff,/dev/boss-os
-r670-02,DEF456,[fd00::16]:8443,443,site-b,PowerEdge R670,https://repo/edge.iso,false,11:22:33:44:55:66,/dev/boss-os
+	csv := `hostname,serial,bmc_host,bmc_port,credential_ref,model,iso_url,sol_enabled,nic_mac,install_disk,wipe_disks
+r670-01,ABC123,fd00::15,443,site-a,PowerEdge R670,,true,aa:bb:cc:dd:ee:ff,/dev/disk/by-id/nvme-Dell_BOSS-N1_ABC,
+r670-02,DEF456,[fd00::16]:8443,443,site-b,PowerEdge R670,https://repo/edge.iso,false,11:22:33:44:55:66,/dev/disk/by-id/wwn-0x5000c500a1b2c3d4,no
 `
 	if err := os.WriteFile(path, []byte(csv), 0o600); err != nil {
 		t.Fatal(err)
@@ -72,6 +72,15 @@ r670-02,DEF456,[fd00::16]:8443,443,site-b,PowerEdge R670,https://repo/edge.iso,f
 	}
 	if len(hosts) != 2 {
 		t.Fatalf("got %d hosts, want 2", len(hosts))
+	}
+	if !hosts[0].WipeDisks || hosts[0].WipeDisksSet {
+		t.Errorf("host 0 should default to wipe_disks=true (unset)")
+	}
+	if hosts[1].WipeDisks || !hosts[1].WipeDisksSet {
+		t.Errorf("host 1 wipe_disks=no not parsed")
+	}
+	if hosts[0].InstallDisk != "/dev/disk/by-id/nvme-Dell_BOSS-N1_ABC" || hosts[1].InstallDisk != "/dev/disk/by-id/wwn-0x5000c500a1b2c3d4" {
+		t.Errorf("install_disk not parsed: %q %q", hosts[0].InstallDisk, hosts[1].InstallDisk)
 	}
 	if hosts[0].Endpoint() != "https://[fd00::15]:443" {
 		t.Errorf("host 0 endpoint = %q", hosts[0].Endpoint())

@@ -45,6 +45,19 @@ type Config struct {
 	RetryStatuses       []string
 	AllowLooseSecrets   bool
 	LogLevel            string
+
+	// Per-host ISO generation. When ISOTemplate is set, each host gets its own
+	// ISO with its wipe_disks and install_disk settings baked in.
+	ISOTemplate         string
+	ISODir              string
+	ISOBaseURL          string
+	KeepISO             bool
+	ISOSerialConsole    bool
+	ISOInstallerJournal bool
+	ISODebugUser        string
+	ISODebugPassword    string
+
+	isoPrep *ISOPrep
 }
 
 // Host is one row of the inventory CSV.
@@ -69,6 +82,8 @@ type Host struct {
 	Notes         string
 	NICMAC        string
 	InstallDisk   string
+	WipeDisks     bool
+	WipeDisksSet  bool
 
 	endpoint string
 }
@@ -164,6 +179,7 @@ func LoadHosts(path string, cfg *Config) ([]*Host, []string, error) {
 			Notes:         get("notes"),
 			NICMAC:        get("nic_mac"),
 			InstallDisk:   get("install_disk"),
+			WipeDisks:     true,
 			BMCPort:       443,
 			IPMIPort:      cfg.IPMIPort,
 			SOLEnabled:    true,
@@ -220,6 +236,20 @@ func LoadHosts(path string, cfg *Config) ([]*Host, []string, error) {
 				return nil, warnings, fmt.Errorf("row %d (%s): skip: %w", h.Row, h.Hostname, err)
 			}
 			h.Skip = b
+		}
+		if v := get("wipe_disks"); v != "" {
+			b, err := parseBool(v)
+			if err != nil {
+				return nil, warnings, fmt.Errorf("row %d (%s): wipe_disks: %w", h.Row, h.Hostname, err)
+			}
+			h.WipeDisks = b
+			h.WipeDisksSet = true
+		}
+		if err := ValidateInstallDisk(h.InstallDisk); err != nil {
+			return nil, warnings, fmt.Errorf("row %d (%s): %w", h.Row, h.Hostname, err)
+		}
+		if strings.HasPrefix(h.InstallDisk, "/dev/") && !strings.HasPrefix(h.InstallDisk, "/dev/disk/") {
+			warnings = append(warnings, fmt.Sprintf("row %d (%s): install_disk %s is a kernel name; NVMe names can change between boots, prefer /dev/disk/by-id/", h.Row, h.Hostname, h.InstallDisk))
 		}
 		if h.CredentialRef == "" && !h.Skip {
 			return nil, warnings, fmt.Errorf("row %d (%s): credential_ref is empty", h.Row, h.Hostname)
@@ -284,7 +314,8 @@ var aliases = map[string][]string{
 	"skip":           {"skip", "disabled", "enabled_false"},
 	"notes":          {"notes", "note", "comment"},
 	"nic_mac":        {"nic_mac", "mac", "mac_address"},
-	"install_disk":   {"install_disk", "install_device", "disk"},
+	"install_disk":   {"install_disk", "install_device", "os_disk", "target_disk", "disk"},
+	"wipe_disks":     {"wipe_disks", "wipe_all_disks", "wipe_disk", "wipe"},
 }
 
 func mapColumns(headers []string) (map[string]int, []string) {
