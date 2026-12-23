@@ -24,7 +24,7 @@ RUN --mount=type=secret,id=pro-attach-config \
     && apt-get install --no-install-recommends -y ubuntu-advantage-tools ca-certificates \
     && pro attach --attach-config /run/secrets/pro-attach-config \
     && apt-get upgrade -y \
-    && apt-get install -y strongswan strongswan-hmac openssh-client openssh-server linux-image-fips linux-headers-fips shim-signed open-vm-tools qemu-guest-agent cracklib-runtime \
+    && apt-get install -y strongswan strongswan-hmac openssh-client openssh-server linux-image-fips linux-headers-fips shim-signed open-vm-tools qemu-guest-agent cracklib-runtime tzdata \
     ## && pro enable usg \
     ## && apt install -y usg \
     ## && usg fix disa_stig \
@@ -56,6 +56,11 @@ RUN chmod +x /tmp/fix.sh /tmp/stig-remediate.sh /tmp/set-auditd-disk-actions.sh 
 # as a FIPS build. fips=1 on the kernel cmdline must still be set via cloud-config extra_cmdline.
 RUN --mount=type=bind,from=kairos-init,src=/kairos-init,dst=/kairos-init \
     /kairos-init -l debug -s init --fips --version "${VERSION}"
+
+# PE-10066: STIG V-260521 needs /etc/localtime linked into zoneinfo. fix.sh timedatectl cannot run in a build.
+RUN test -f /usr/share/zoneinfo/Etc/UTC \
+    && ln -sf /usr/share/zoneinfo/Etc/UTC /etc/localtime \
+    && printf 'Etc/UTC\n' > /etc/timezone
 
 # Symlink kernel HMAC
 RUN kernel=$(ls /boot/vmlinuz-* | head -n1) && ln -sf ."${kernel#/boot/}".hmac /boot/.vmlinuz.hmac
