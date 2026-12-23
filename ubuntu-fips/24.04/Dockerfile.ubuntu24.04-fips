@@ -159,7 +159,7 @@ RUN set -e; \
       ln -sf /dev/null "/etc/systemd/system/$_u"; \
     done
 
-# PE-10066: STIG V-260521 needs /etc/localtime to link into zoneinfo. The fix.sh rule skips container builds.
+# PE-10066: STIG V-260521 needs /etc/localtime linked into zoneinfo. fix.sh timedatectl cannot run in a build.
 RUN test -f /usr/share/zoneinfo/Etc/UTC \
     && ln -sf /usr/share/zoneinfo/Etc/UTC /etc/localtime \
     && printf 'Etc/UTC\n' > /etc/timezone

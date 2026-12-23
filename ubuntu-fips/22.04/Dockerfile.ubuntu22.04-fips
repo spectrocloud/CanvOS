@@ -57,7 +57,7 @@ RUN chmod +x /tmp/fix.sh /tmp/stig-remediate.sh /tmp/set-auditd-disk-actions.sh 
 RUN --mount=type=bind,from=kairos-init,src=/kairos-init,dst=/kairos-init \
     /kairos-init -l debug -s init --fips --version "${VERSION}"
 
-# PE-10066: STIG V-260521 needs /etc/localtime to link into zoneinfo. The fix.sh rule skips container builds.
+# PE-10066: STIG V-260521 needs /etc/localtime linked into zoneinfo. fix.sh timedatectl cannot run in a build.
 RUN test -f /usr/share/zoneinfo/Etc/UTC \
     && ln -sf /usr/share/zoneinfo/Etc/UTC /etc/localtime \
     && printf 'Etc/UTC\n' > /etc/timezone
