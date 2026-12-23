@@ -1221,6 +1221,14 @@ base-image:
 
     # OS == Ubuntu
     IF [ "$OS_DISTRIBUTION" = "ubuntu" ] &&  [ "$ARCH" = "amd64" ]
+        # Note which FIPS userspace packages the base image ships (name or
+        # version carries "fips"; kernel packages are handled separately
+        # below), for the check after the package steps.
+        IF [ "$FIPS_ENABLED" = "true" ]
+            RUN dpkg-query -W -f '${db:Status-Status} ${binary:Package} ${Version}\n' | \
+                awk '$1 == "installed" && tolower($2 " " $3) ~ /fips/ && $2 !~ /^linux-/ {print $2}' > /tmp/.fips-pkgs-base
+        END
+
         RUN apt-get update && \
             DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends \
                 -o Dpkg::Options::="--force-confold" \
@@ -1462,6 +1470,35 @@ base-image:
             RUN /tmp/harden.sh && rm /tmp/harden.sh
         END
 
+        # The FIPS userspace has no repo behind it once Ubuntu Pro is detached
+        # from the base image, and the stock archive carries higher version
+        # numbers for the same packages. The FIPS base image holds them so the
+        # package steps above leave them alone. Fail the build if one of them
+        # was still replaced by a non-FIPS build, e.g. on a base image built
+        # before the hold was added.
+        IF [ "$FIPS_ENABLED" = "true" ]
+            RUN if [ ! -f /tmp/.fips-pkgs-base ]; then \
+                    echo "ERROR: the FIPS package list recorded at the start of the package steps is missing; cannot verify the FIPS packages" >&2 && \
+                    exit 1; \
+                fi && \
+                if [ ! -s /tmp/.fips-pkgs-base ]; then \
+                    echo "WARNING: FIPS_ENABLED=true but the base image ships no FIPS userspace packages; nothing to verify" >&2; \
+                fi && \
+                replaced="" && \
+                for pkg in $(cat /tmp/.fips-pkgs-base); do \
+                    if dpkg-query -W -f '${db:Status-Status} ${binary:Package} ${Version}\n' "$pkg" 2>/dev/null | \
+                        awk '$1 == "installed" && tolower($2 " " $3) !~ /fips/ {bad=1} END {exit !bad}'; then \
+                        replaced="$replaced $pkg"; \
+                    fi; \
+                done && \
+                rm -f /tmp/.fips-pkgs-base && \
+                if [ -n "$replaced" ]; then \
+                    echo "ERROR: FIPS packages were replaced by non-FIPS builds:$replaced" >&2 && \
+                    echo "Use a FIPS base image that holds its FIPS packages (see ubuntu-fips/)." >&2 && \
+                    exit 1; \
+                fi
+        END
+
         IF [ "$UBUNTU_PRO_ATTACH" = "true" ]
             # Detach the entitlement, then scrub any on-disk traces. `pro` may
             # echo or log token fragments under /var/log/ubuntu-advantage* and
@@ -1533,6 +1570,21 @@ base-image:
         RUN if ! grep -Fq "systemd.unified_cgroup_hierarchy=1" /etc/cos/bootargs.cfg; then \
                 sed -i 's|\(set baseCmd="[^"]*\)"|\1 systemd.unified_cgroup_hierarchy=1"|' /etc/cos/bootargs.cfg; \
             fi
+
+        # Boot FIPS builds with the kernel in FIPS mode. Every grub menu entry
+        # sources bootargs.cfg, so active, passive, recovery, reset and
+        # registration boots all get fips=1 without relying on user-data
+        # (cloud images are provisioned by reset, where
+        # install.grub_options.extra_cmdline is never applied).
+        IF [ "$FIPS_ENABLED" = "true" ]
+            RUN if ! grep -Eq '^[[:space:]]*set baseCmd="[^"]*fips=1' /etc/cos/bootargs.cfg; then \
+                    sed -i 's|\(set baseCmd="[^"]*\)"|\1 fips=1"|' /etc/cos/bootargs.cfg; \
+                fi && \
+                if ! grep -Eq '^[[:space:]]*set baseCmd="[^"]*fips=1' /etc/cos/bootargs.cfg; then \
+                    echo "ERROR: could not add fips=1 to /etc/cos/bootargs.cfg (no baseCmd line to extend)" >&2 && \
+                    exit 1; \
+                fi
+        END
 
         # Block nouveau at the kernel command line on every build.
         #
