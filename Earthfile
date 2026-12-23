@@ -34,11 +34,11 @@ ARG BASE_IMAGE_URL=quay.io/kairos
 # (kairos-sdk v0.25.2). Kairos upstream: AuroraBoot#713, kairos-sdk#0.25.2.
 ARG AURORABOOT_VERSION=v0.26.2
 ARG AURORABOOT_IMAGE=quay.io/kairos/auroraboot:$AURORABOOT_VERSION
-ARG K3S_PROVIDER_VERSION=v4.10.10
-ARG KUBEADM_PROVIDER_VERSION=v4.10.11
-ARG RKE2_PROVIDER_VERSION=v4.10.9
-ARG NODEADM_PROVIDER_VERSION=v4.10.6
-ARG CANONICAL_PROVIDER_VERSION=v4.10.7
+ARG K3S_PROVIDER_VERSION=v4.10.11
+ARG KUBEADM_PROVIDER_VERSION=v4.10.12
+ARG RKE2_PROVIDER_VERSION=v4.10.10
+ARG NODEADM_PROVIDER_VERSION=v4.10.7
+ARG CANONICAL_PROVIDER_VERSION=v4.10.8
 
 # Variables used in the builds. Update for ADVANCED use cases only. Modify in .arg file or via CLI arguments.
 ARG OS_DISTRIBUTION
@@ -85,7 +85,7 @@ ARG UPDATE_KERNEL=false
 # When true, the NVIDIA data-center driver + DKMS kernel modules are baked into the
 # Ubuntu base image so GPU nodes need no host-side network at boot.
 ARG INSTALL_NVIDIA_GPU_DRIVERS=false
-ARG NVIDIA_DRIVER_BRANCH=580
+ARG NVIDIA_DRIVER_BRANCH=620
 ARG NVIDIA_DRIVER_TYPE=open
 ARG NVIDIA_USE_CUDA_REPO=true
 ARG NVIDIA_INSTALL_FABRICMANAGER=true
@@ -1308,6 +1308,18 @@ base-image:
                 rm -rf /var/lib/apt/lists/*
             RUN kernel=$(ls /boot/vmlinuz-* | tail -n1) && \
            	ln -sf "${kernel#/boot/}" /boot/vmlinuz
+            # AIL-1594: PSP 13.0.15 firmware for AMD Instinct MI350P (PCI 1002:75a8).
+            # Ubuntu 24.04's linux-firmware package lacks psp_13_0_15_{sos,ta}.bin, so
+            # the in-tree amdgpu driver fails GPU init on MI350P. Installed on every
+            # non-UKI Ubuntu amd64 image (~0.5 MiB, only amdgpu reads it, so
+            # NVIDIA/non-AMD systems are unaffected). Must run BEFORE dracut below so
+            # the initrd carries the blobs if amdgpu probes from initrd. The script
+            # skips any file already present with the expected sha256.
+            COPY scripts/install-amdgpu-psp-firmware.sh /tmp/install-amdgpu-psp-firmware.sh
+            RUN chmod 755 /tmp/install-amdgpu-psp-firmware.sh && \
+                /tmp/install-amdgpu-psp-firmware.sh && \
+                rm -f /tmp/install-amdgpu-psp-firmware.sh
+
             # Skip dracut when FIPS is enabled - the Dockerfile will include custom dracut modules.fips
             IF [ "$FIPS_ENABLED" = "false" ]
                 RUN kernel=$(printf '%s\n' /lib/modules/* | xargs -n1 basename | sort -V | tail -1) && \
@@ -1436,7 +1448,7 @@ base-image:
         # kdump is not in FIPS/CIS images (hardening disables kdump) or UKI images.
         IF [ "$OS_VERSION" = "24" ] || [ "$OS_VERSION" = "24.04" ]
             IF [ "$IS_UKI" = "false" ] && [ "$FIPS_ENABLED" = "false" ] && [ "$CIS_HARDENING" = "false" ]
-                DO +KDUMP_UBUNTU
+                DO +KDUMP_UBUNTU --ARCH=$ARCH --BASE_IMAGE=$BASE_IMAGE
             END
             # pstore records to the persistent journal on every non-UKI image, kdump or not
             # (FIPS, STIG and CIS included).
@@ -1999,6 +2011,8 @@ UPX:
 # up to 6.8.4, so Ubuntu's newer source (1.7.9: up to 7.0) is rebuilt on the image's own base, which
 # keeps the .deb's dependencies matching. Saves the .deb and the newest kernel version it supports.
 makedumpfile-match:
+    ARG ARCH
+    ARG BASE_IMAGE
     FROM --platform=linux/${ARCH} $BASE_IMAGE
     ARG MAKEDUMPFILE_SRC_VERSION=1:1.7.9-0ubuntu1
     # Pins the .dsc; dpkg-source -x checks the size and checksums of every file it lists.
@@ -2034,8 +2048,10 @@ makedumpfile-match:
 # the image kernel is newer than the makedumpfile limit. base-image decides which images get it.
 KDUMP_UBUNTU:
     COMMAND
-    COPY +makedumpfile-match/makedumpfile.deb /tmp/makedumpfile.deb
-    COPY +makedumpfile-match/makedumpfile-supported-kernel /usr/lib/kdump/makedumpfile-supported-kernel
+    ARG ARCH
+    ARG BASE_IMAGE
+    COPY (+makedumpfile-match/makedumpfile.deb --ARCH=$ARCH --BASE_IMAGE=$BASE_IMAGE) /tmp/makedumpfile.deb
+    COPY (+makedumpfile-match/makedumpfile-supported-kernel --ARCH=$ARCH --BASE_IMAGE=$BASE_IMAGE) /usr/lib/kdump/makedumpfile-supported-kernel
     RUN apt-get update && \
         DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
             kdump-tools /tmp/makedumpfile.deb && \

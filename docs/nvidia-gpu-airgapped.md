@@ -121,7 +121,7 @@ It runs in the `base-image` target **after** the kernel is finalized
    ARCH=amd64
 
    INSTALL_NVIDIA_GPU_DRIVERS=true
-   NVIDIA_DRIVER_BRANCH=580            # verify the branch exists (see below)
+   NVIDIA_DRIVER_BRANCH=620            # verify the branch exists (see below)
    NVIDIA_DRIVER_TYPE=proprietary      # or: open  (Turing+ only)
    ```
 
@@ -136,7 +136,7 @@ It runs in the `base-image` target **after** the kernel is finalized
    ```sh
    ./earthly.sh +base-image --ARCH=amd64 \
        --INSTALL_NVIDIA_GPU_DRIVERS=true \
-       --NVIDIA_DRIVER_BRANCH=580 \
+       --NVIDIA_DRIVER_BRANCH=620 \
        --NVIDIA_DRIVER_TYPE=proprietary
    ```
 
@@ -154,25 +154,35 @@ All variables are optional and have defaults. Set them in `.arg` or pass as
 | Variable | Default | Description |
 | --- | --- | --- |
 | `INSTALL_NVIDIA_GPU_DRIVERS` | `false` | Master switch. When `true`, the driver + DKMS modules are baked into the Ubuntu base image. |
-| `NVIDIA_DRIVER_BRANCH` | `580` | Driver **branch** to install (e.g. `550`, `570`, `580`). apt installs the latest patch within the branch — it is not pinned to an exact point release (e.g. `580.159.03`). Must be a real `-server` branch — see [Choosing a driver branch](#choosing-a-driver-branch). |
+| `NVIDIA_DRIVER_BRANCH` | `620` | Driver **branch** to install (e.g. `580`, `595`, `620`). apt installs the latest patch within the branch — it is not pinned to an exact point release (e.g. `620.70.10`). Branches from `590` use NVIDIA's unversioned package names and a per-branch apt pin; older branches use the versioned `-server` package names. See [Choosing a driver branch](#choosing-a-driver-branch). |
 | `NVIDIA_DRIVER_TYPE` | `open` | `open` or `proprietary`. `open` uses the NVIDIA open GPU kernel modules and is **required** on Hopper (H100/H200) and Blackwell (RTX PRO 6000 Blackwell, B100/B200/GB200); the closed modules fail with `RmInitAdapter (0x22:0x56:897)` on those GPUs. Also safe on Turing/Ampere/Ada. Override to `proprietary` only for pre-Turing hardware (Pascal/Volta). See [Choosing the module flavor](#choosing-the-module-flavor-nvidia_driver_type). |
-| `NVIDIA_USE_CUDA_REPO` | `true` | Add the NVIDIA CUDA network repo at build time. It carries every `-server` branch; recommended. `false` uses only Ubuntu's own repos. |
-| `NVIDIA_INSTALL_FABRICMANAGER` | `true` | Installs `nvidia-fabricmanager-<branch>` + `libnvidia-nscq-<branch>` + `nvlsm` (NVIDIA Subnet Manager, from the CUDA repo) + `infiniband-diags` (for `ibstat`) and enables the unit — **required** on NVSwitch systems (HGX H100/H200, HGX B200, DGX, GB200 NVL72) for multi-GPU NVLink to come up. NVIDIA's 570+ shipped unit invokes a wrapper (`/usr/share/nvidia/fabricmanager/nvidia-fabricmanager-start.sh`) that probes `ibstat` + `nvlsm` before starting `nv-fabricmanager`; all four packages must be present or the unit fails before FM is ever invoked. On non-NVSwitch hosts FM exits `"No NvSwitch found"` and the unit stays inactive; no kernel side effect, no restart loop, ~70–110 MB image cost. Set `false` to skip if you want to shave the image and know none of your fleet uses NVSwitch. |
-| `NVIDIA_INSTALL_IMEX` | `true` | Installs `nvidia-imex-<branch>` (Internode Memory Exchange daemon) and enables the unit — **required** on **GB200 NVL72** for multi-node NVLink Sharp (Blackwell, driver 570+). Not needed for single-node HGX B200 or HGX H100. On non-NVL72 hosts the daemon has no `/etc/nvidia-imex/nodes_config.cfg` and exits cleanly, so the unit stays inactive; ~10–20 MB image cost. Best-effort: older driver branches (pre-570) do not publish the package and the install step is skipped with a warning. |
+| `NVIDIA_USE_CUDA_REPO` | `true` | Add the NVIDIA CUDA network repo at build time. It carries every driver branch; required for branches from 590. `false` uses only Ubuntu's own repos and supports branches before 590. |
+| `NVIDIA_INSTALL_FABRICMANAGER` | `true` | Installs Fabric Manager + NSCQ (`nvidia-fabricmanager-<branch>` + `libnvidia-nscq-<branch>` before 590; unversioned names selected by the branch pin from 590) + `nvlsm` (NVIDIA Subnet Manager, from the CUDA repo) + `infiniband-diags` (for `ibstat`) and enables the unit — **required** on NVSwitch systems (HGX H100/H200, HGX B200, DGX, GB200 NVL72) for multi-GPU NVLink to come up. NVIDIA's 570+ shipped unit invokes a wrapper (`/usr/share/nvidia/fabricmanager/nvidia-fabricmanager-start.sh`) that probes `ibstat` + `nvlsm` before starting `nv-fabricmanager`; all four packages must be present or the unit fails before FM is ever invoked. On non-NVSwitch hosts FM exits `"No NvSwitch found"` and the unit stays inactive; no kernel side effect, no restart loop, ~70–110 MB image cost. Set `false` to skip if you want to shave the image and know none of your fleet uses NVSwitch. |
+| `NVIDIA_INSTALL_IMEX` | `true` | Installs the Internode Memory Exchange daemon (`nvidia-imex-<branch>` before 590; unversioned `nvidia-imex` from 590) and enables the unit — **required** on **GB200 NVL72** for multi-node NVLink Sharp (Blackwell, driver 570+). Not needed for single-node HGX B200 or HGX H100. On non-NVL72 hosts the daemon has no `/etc/nvidia-imex/nodes_config.cfg` and exits cleanly, so the unit stays inactive; ~10–20 MB image cost. Best-effort: older driver branches (pre-570) do not publish the package and the install step is skipped with a warning. |
 | `NVIDIA_INSTALL_CONTAINER_TOOLKIT` | `false` | Set `true` to also pre-install `nvidia-container-toolkit` **on the host**. Then set `toolkit.enabled=false` in the operator. Off by default because the operator ships the toolkit. |
 | `NVIDIA_REBUILD_INITRD` | `true` | Rebuild the initrd so the `nouveau` blacklist applies during early boot. |
 
 ### Choosing a driver branch
 
-Only certain branches publish the headless `-server` packages. Inside the base
-image (or any Ubuntu 22.04 box with the CUDA repo added) you can list them:
+Branches before 590 publish versioned headless `-server` packages. Inside the
+base image (or any Ubuntu box with the CUDA repo added) you can list them:
 
 ```sh
 apt-cache search 'nvidia-headless-.*-server'
 ```
 
-Pick a branch supported by both your GPU generation and the CUDA/toolkit versions
-of the operator images you're bundling.
+From branch 590 NVIDIA publishes unversioned packages (`nvidia-headless-open`
+or `nvidia-headless`) and a per-branch pin package that selects the version.
+The script installs `nvidia-driver-pinning-<branch>` first and verifies the
+installed version belongs to the requested branch. List the published pins:
+
+```sh
+apt-cache search '^nvidia-driver-pinning-[0-9]+$'
+```
+
+Pick a branch supported by both your GPU generation and the driver version the
+bundled GPU Operator expects. GPU Operator 26.7.x defaults to `595.91.07` and
+lists the 620 branch (`620.70.06`, `620.70.10`) in its component matrix.
 
 ### Choosing the module flavor (`NVIDIA_DRIVER_TYPE`)
 
