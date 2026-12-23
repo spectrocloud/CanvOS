@@ -1,0 +1,24 @@
+{
+  "HADRON_RELEASES": [
+    {
+      "version": "v0.5.1",
+      "modules": [
+        {
+          "name": "drbd",
+          "version": "v9.3.3",
+          "digest": "sha256:af4ca4349b08a3a23a734455f2901bdac0568701e9442bab93a0a8dbd41e3223"
+        }
+      ]
+    },
+    {
+      "version": "v0.7.1",
+      "modules": [
+        {
+          "name": "drbd",
+          "version": "v9.3.5",
+          "digest": "sha256:347d4a4748970bdf7fc3604fa07d6454eaf5cff877a1277637310a0d3034bc3e"
+        }
+      ]
+    }
+  ]
+}

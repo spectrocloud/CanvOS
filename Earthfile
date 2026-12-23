@@ -21,19 +21,12 @@ ARG KAIROS_BASE_IMAGE_URL=$SPECTRO_PUB_REPO/edge
 
 # Spectro Cloud and Kairos tags.
 ARG PE_VERSION=v4.10.0-rc.2
-ARG KAIROS_VERSION=v4.1.2
-# Version component of the base image tags produced by .github/workflows/base-images.yaml.
-# Those images are tagged with the kairos-init version, so this must track the
-# kairos_init_image input of that workflow — NOT KAIROS_VERSION.
-ARG KAIROS_INIT_VERSION=v0.17.1
-ARG BASE_IMAGE_SUFFIX=-r1
+# Kairos release. Also the version component of the base image tags built from
+# base-images/docker-bake.hcl (kairos-init is tagged with the Kairos version).
+ARG KAIROS_VERSION=v4.7.4
 ARG K3S_FLAVOR_TAG=k3s1
 ARG RKE2_FLAVOR_TAG=rke2r1
-ARG BASE_IMAGE_URL=quay.io/kairos
-# v0.26.2: hybrid MBR+GPT ISO (ESXi/OVMF/SuperMicro BMC) + gcdx64.efi.signed
-# (kairos-sdk v0.25.2). Kairos upstream: AuroraBoot#713, kairos-sdk#0.25.2.
-ARG AURORABOOT_VERSION=v0.26.2
-ARG AURORABOOT_IMAGE=quay.io/kairos/auroraboot:$AURORABOOT_VERSION
+ARG AURORABOOT_IMAGE=quay.io/kairos/auroraboot:$KAIROS_VERSION
 ARG K3S_PROVIDER_VERSION=v4.10.11
 ARG KUBEADM_PROVIDER_VERSION=v4.10.12
 ARG RKE2_PROVIDER_VERSION=v4.10.10
@@ -189,31 +182,30 @@ ARG DEBUG=false
 
 
 IF [ "$OS_DISTRIBUTION" = "ubuntu" ] && [ "$BASE_IMAGE" = "" ]
-    IF [ "$OS_VERSION" == 20 ]
-        # 20.04 has no -r1 rebuild.
-        ARG BASE_IMAGE_TAG=kairos-$OS_DISTRIBUTION:$OS_VERSION.04-core-$ARCH-generic-$KAIROS_INIT_VERSION
-    ELSE IF [ "$OS_VERSION" == 22 ]
-        ARG BASE_IMAGE_TAG=kairos-$OS_DISTRIBUTION:$OS_VERSION.04-core-$ARCH-generic-$KAIROS_INIT_VERSION$BASE_IMAGE_SUFFIX
+    IF [ "$OS_VERSION" = "22" ] || [ "$OS_VERSION" = "24" ]
+        ARG UBUNTU_RELEASE=$OS_VERSION.04
     ELSE
-        IF [ "$IS_UKI" = "true" ]
-            ARG BASE_IMAGE_TAG=kairos-$OS_DISTRIBUTION:$OS_VERSION-core-$ARCH-generic-$KAIROS_INIT_VERSION-uki$BASE_IMAGE_SUFFIX
-        ELSE
-            ARG BASE_IMAGE_TAG=kairos-$OS_DISTRIBUTION:$OS_VERSION-core-$ARCH-generic-$KAIROS_INIT_VERSION$BASE_IMAGE_SUFFIX
-        END
+        ARG UBUNTU_RELEASE=$OS_VERSION
+    END
+    IF [ "$IS_UKI" = "true" ]
+        ARG BASE_IMAGE_TAG=kairos-$OS_DISTRIBUTION:$UBUNTU_RELEASE-core-$ARCH-generic-$KAIROS_VERSION-uki
+    ELSE
+        ARG BASE_IMAGE_TAG=kairos-$OS_DISTRIBUTION:$UBUNTU_RELEASE-core-$ARCH-generic-$KAIROS_VERSION
     END
     ARG BASE_IMAGE=$KAIROS_BASE_IMAGE_URL/$BASE_IMAGE_TAG
 ELSE IF [ "$OS_DISTRIBUTION" = "opensuse-leap" ] && [ "$BASE_IMAGE" = "" ]
-    ARG BASE_IMAGE_TAG=kairos-opensuse:leap-$OS_VERSION-core-$ARCH-generic-$KAIROS_INIT_VERSION$BASE_IMAGE_SUFFIX
+    ARG BASE_IMAGE_TAG=kairos-opensuse:leap-$OS_VERSION-core-$ARCH-generic-$KAIROS_VERSION
     ARG BASE_IMAGE=$KAIROS_BASE_IMAGE_URL/$BASE_IMAGE_TAG
 ELSE IF [ "$OS_DISTRIBUTION" = "hadron" ] && [ "$BASE_IMAGE" = "" ]
-    IF [ "$IS_UKI" = "true" ]
-        LET VARIANT="${KAIROS_INIT_VERSION}-uki"
-    ELSE IF [ "$FIPS_ENABLED" = "true" ]
-        LET VARIANT="${KAIROS_INIT_VERSION}-fips"
-    ELSE
-        LET VARIANT=$KAIROS_INIT_VERSION
+    # Suffix order matches base-images/docker-bake.hcl: -fips, then -uki.
+    LET VARIANT=$KAIROS_VERSION
+    IF [ "$FIPS_ENABLED" = "true" ]
+        SET VARIANT="${VARIANT}-fips"
     END
-    ARG BASE_IMAGE_TAG=kairos-$OS_DISTRIBUTION:$OS_VERSION-core-generic-$VARIANT$BASE_IMAGE_SUFFIX
+    IF [ "$IS_UKI" = "true" ]
+        SET VARIANT="${VARIANT}-uki"
+    END
+    ARG BASE_IMAGE_TAG=kairos-$OS_DISTRIBUTION:$OS_VERSION-core-$ARCH-generic-$VARIANT
     ARG BASE_IMAGE=$KAIROS_BASE_IMAGE_URL/$BASE_IMAGE_TAG
 ELSE
     ARG BASE_IMAGE
@@ -1213,6 +1205,11 @@ base-image:
         COPY cloudconfigs/80_stylus_maas.yaml /system/oem/80_stylus_maas.yaml
     END
 
+    # kubeadm's kube-controller-manager needs /usr/libexec/kubernetes to exist.
+    # Kairos >= v4.4 leaves /usr/libexec read-only (kairos-io/kairos#4304).
+    # A guarded rootfs stage keeps the mount out of reset/recovery boots.
+    COPY cloudconfigs/89_usr_libexec_ephemeral.yaml /system/oem/89_usr_libexec_ephemeral.yaml
+
     # Ensure the Renesas xHCI (USB 3.0) host controller driver is bundled into the
     # initramfs so installation from USB media works on hardware using that chipset.
     # Must run before the distro dracut regeneration below so the driver is included.
@@ -1560,7 +1557,7 @@ KAIROS_RELEASE:
     # Format: {OS_VERSION}-standard-{ARCH}-generic{MAAS_SUFFIX}
     # For Ubuntu, OS_VERSION is the major version (e.g., "22"), so we format it as "22.04"
     IF [ "$OS_DISTRIBUTION" = "ubuntu" ]
-        IF [ "$OS_VERSION" = "22" ] || [ "$OS_VERSION" = "20" ]
+        IF [ "$OS_VERSION" = "22" ]
             IF [ "$IS_MAAS" = "true" ]
                 LET KAIROS_IMAGE_LABEL="${OS_VERSION}.04-standard-${ARCH}-generic-maas"
             ELSE
