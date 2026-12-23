@@ -23,7 +23,7 @@ ARG KAIROS_BASE_IMAGE_URL=$SPECTRO_PUB_REPO/edge
 ARG PE_VERSION=v4.10.0-rc.2
 # Kairos release. Also the version component of the base image tags built from
 # base-images/docker-bake.hcl (kairos-init is tagged with the Kairos version).
-ARG KAIROS_VERSION=v4.7.3
+ARG KAIROS_VERSION=v4.7.4
 ARG K3S_FLAVOR_TAG=k3s1
 ARG RKE2_FLAVOR_TAG=rke2r1
 ARG AURORABOOT_IMAGE=quay.io/kairos/auroraboot:$KAIROS_VERSION
