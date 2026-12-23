@@ -208,36 +208,47 @@ v4.2.3
 v4.5.11
 ```
 
-4. Checkout the desired tag
+4. Check out the CanvOS tag that matches your Palette release.
 
-> **Note:** If you have a dedicated or on-prem instance of Palette, identify the correct agent version and checkout the corresponding tag. For example, if your agent version is v4.6.16, checkout tag v4.6.16.
->
-> ```shell
-> curl --location --request GET 'https://<palette-endpoint>/v1/services/stylus/version' --header 'Content-Type: application/json' --header 'Apikey: <api-key>'  | jq --raw-output '.spec.latestVersion.content | match("version: ([^\n]+)").captures[0].string'
-> # Sample Output
-> v4.6.16
->
-> ```
+   Use the CanvOS version that matches the stylus agent version in the Palette environment. Build the installer ISO and the provider images from that tag. A different CanvOS version can install a stylus agent that does not match the other edge hosts.
 
-```shell
-git checkout <tag version>
-```
+   Use one of these methods to find the version:
 
-**Sample Output**
+   - **Palette API:** Call the `GET /v1/services/stylus/version` endpoint. The response contains the stylus version for the environment. This method also works for dedicated and on-premises Palette instances.
 
-```shell
-git checkout v4.2.3
-Note: switching to 'v4.2.3'.
+     ```shell
+     curl --location --request GET 'https://<palette-endpoint>/v1/services/stylus/version' \
+       --header 'Content-Type: application/json' \
+       --header 'Apikey: <api-key>' \
+       | jq --raw-output '.spec.latestVersion.content | match("version: ([^\n]+)").captures[0].string'
 
-You are in 'detached HEAD' state. You can look around, make experimental
-changes and commit them, and you can discard any commits you make in this
-state without impacting any branches by switching back to a branch.
+     # Sample output
+     v4.6.16
+     ```
 
-If you want to create a new branch to retain commits you create, you may
-do so (now or later) by using -c with the switch command. Example:
-```
+   - **Palette release notes:** Open the [Palette release notes](https://docs.spectrocloud.com/release-notes/) for your Palette release. The release notes list the CanvOS tag for that release.
 
-1. Copy the .arg.template file to .arg
+   Check out the tag:
+
+   ```shell
+   git checkout <canvos-tag>
+   ```
+
+   **Sample Output**
+
+   ```shell
+   git checkout v4.2.3
+   Note: switching to 'v4.2.3'.
+
+   You are in 'detached HEAD' state. You can look around, make experimental
+   changes and commit them, and you can discard any commits you make in this
+   state without impacting any branches by switching back to a branch.
+
+   If you want to create a new branch to retain commits you create, you may
+   do so (now or later) by using -c with the switch command. Example:
+   ```
+
+5. Copy the `.arg.template` file to `.arg`
 
 ```shell
 cp .arg.template .arg
