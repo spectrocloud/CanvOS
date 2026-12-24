@@ -17,7 +17,14 @@ on:
       template_iso:
         description: "Preseeded template ISO path on the jumphost"
         required: true
-        default: template/palette-ai-launchpad-slim-1.4-rc-static2.iso
+        default: template/palette-ai-launchpad-slim-1.4-rc-static4.iso
+      console_backend:
+        description: "Serial console capture backend"
+        type: choice
+        options:
+          - ilo-vsp
+          - ipmi
+        default: ilo-vsp
       install:
         description: "Run the wipe and install after the media test"
         type: boolean
@@ -35,6 +42,36 @@ jobs:
     runs-on: [self-hosted, bmc-lab]
     timeout-minutes: 15
     steps:
+      - name: Prepare static4 template with global DNS
+        working-directory: /home/ubuntu/bmcprov
+        env:
+          TEMPLATE_ISO: ${{ inputs.template_iso }}
+        run: |
+          set -euo pipefail
+          if [ "$TEMPLATE_ISO" = "template/palette-ai-launchpad-slim-1.4-rc-static4.iso" ] && [ ! -f "$TEMPLATE_ISO" ]; then
+            SRC=template/palette-ai-launchpad-slim-1.4-rc-static3.iso
+            if [ ! -f "$SRC" ]; then
+              echo "Missing $SRC; cannot build static4 template" >&2
+              exit 1
+            fi
+            xorriso -osirrox on -indev "$SRC" -extract /files-iso/config.yaml /tmp/bmcprov-static4-config.yaml
+            python3 - <<'PY'
+          import yaml
+          p = "/tmp/bmcprov-static4-config.yaml"
+          d = yaml.safe_load(open(p))
+          net = d["stylus"]["site"]["network"]
+          net["nameserver"] = "10.0.21.5,10.0.21.6"
+          net["dnsSearch"] = ["eng.ai-metal.spectrodemos.com"]
+          for nic in ("enP1s3f0np0", "enP1s3f1np1"):
+              net["interfaces"][nic].pop("nameserver", None)
+          yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+          PY
+            xorriso -indev "$SRC" -outdev "$TEMPLATE_ISO" \
+              -map /tmp/bmcprov-static4-config.yaml /files-iso/config.yaml \
+              -boot_image any replay
+          fi
+          test -f "$TEMPLATE_ISO" || { echo "Template not found: $TEMPLATE_ISO" >&2; exit 1; }
+
       - name: Validate inputs
         working-directory: /home/ubuntu/bmcprov
         env:
@@ -59,6 +96,7 @@ jobs:
         env:
           HOST: ${{ inputs.host }}
           TEMPLATE_ISO: ${{ inputs.template_iso }}
+          CONSOLE_BACKEND: ${{ inputs.console_backend }}
         run: |
           set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE/out"
@@ -66,7 +104,7 @@ jobs:
             --csv hosts.csv --secrets secrets.yaml \
             --iso-template "$TEMPLATE_ISO" \
             --iso-dir iso --iso-base-url https://10.0.21.100:18443 \
-            --console-backend ilo-vsp --only "$HOST" --log-dir runs
+            --console-backend "$CONSOLE_BACKEND" --only "$HOST" --log-dir runs
           RUN=$(ls -t runs | head -1)
           cp -r "runs/$RUN/$HOST" "$GITHUB_WORKSPACE/out/"
 
@@ -89,6 +127,7 @@ jobs:
         env:
           HOST: ${{ inputs.host }}
           TEMPLATE_ISO: ${{ inputs.template_iso }}
+          CONSOLE_BACKEND: ${{ inputs.console_backend }}
         run: |
           set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE/out"
@@ -96,7 +135,7 @@ jobs:
             --csv hosts.csv --secrets secrets.yaml \
             --iso-template "$TEMPLATE_ISO" \
             --iso-dir iso --iso-base-url https://10.0.21.100:18443 \
-            --console-backend ilo-vsp --only "$HOST" \
+            --console-backend "$CONSOLE_BACKEND" --only "$HOST" \
             --timeout 50m --log-dir runs
           RUN=$(ls -t runs | head -1)
           cp -r "runs/$RUN/$HOST" "$GITHUB_WORKSPACE/out/"
