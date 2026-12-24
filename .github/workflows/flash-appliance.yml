@@ -1,0 +1,116 @@
+name: flash-appliance
+
+on:
+  workflow_dispatch:
+    inputs:
+      gpu_flavor:
+        description: "Appliance GPU flavor (amd is not enabled yet)"
+        type: choice
+        options:
+          - nvidia
+          - amd
+        default: nvidia
+      host:
+        description: "Hostname from /home/ubuntu/bmcprov/hosts.csv"
+        required: true
+        default: ail-node-3
+      template_iso:
+        description: "Preseeded template ISO path on the jumphost"
+        required: true
+        default: template/palette-ai-launchpad-slim-1.4-rc-static2.iso
+      install:
+        description: "Run the wipe and install after the media test"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flash-${{ inputs.host }}
+  cancel-in-progress: false
+
+jobs:
+  media-test:
+    runs-on: [self-hosted, bmc-lab]
+    timeout-minutes: 15
+    steps:
+      - name: Validate inputs
+        working-directory: /home/ubuntu/bmcprov
+        env:
+          FLAVOR: ${{ inputs.gpu_flavor }}
+          HOST: ${{ inputs.host }}
+          TEMPLATE_ISO: ${{ inputs.template_iso }}
+        run: |
+          set -euo pipefail
+          if [ "$FLAVOR" = "amd" ]; then
+            echo "AMD flashing is not configured yet. Use nvidia for now." >&2
+            exit 1
+          fi
+          awk -F, -v h="$HOST" 'NR > 1 && $1 == h { found = 1 } END { exit !found }' hosts.csv \
+            || { echo "Host not in hosts.csv: $HOST" >&2; exit 1; }
+          test -f "$TEMPLATE_ISO" \
+            || { echo "Template not found: $TEMPLATE_ISO" >&2; exit 1; }
+          curl -sk -o /dev/null --max-time 5 https://10.0.21.100:18443/ \
+            || { echo "ISO server not reachable on 10.0.21.100:18443" >&2; exit 1; }
+
+      - name: Preflight and media test
+        working-directory: /home/ubuntu/bmcprov
+        env:
+          HOST: ${{ inputs.host }}
+          TEMPLATE_ISO: ${{ inputs.template_iso }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          ./bmcprovision-linux-amd64 preflight --test-media \
+            --csv hosts.csv --secrets secrets.yaml \
+            --iso-template "$TEMPLATE_ISO" \
+            --iso-dir iso --iso-base-url https://10.0.21.100:18443 \
+            --console-backend ilo-vsp --only "$HOST" --log-dir runs
+          RUN=$(ls -t runs | head -1)
+          cp -r "runs/$RUN/$HOST" "$GITHUB_WORKSPACE/out/"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: media-test-${{ inputs.host }}
+          path: out/
+          if-no-files-found: warn
+
+  install:
+    needs: media-test
+    if: ${{ inputs.install }}
+    runs-on: [self-hosted, bmc-lab]
+    environment: lab-flash
+    timeout-minutes: 70
+    steps:
+      - name: Wipe and install
+        working-directory: /home/ubuntu/bmcprov
+        env:
+          HOST: ${{ inputs.host }}
+          TEMPLATE_ISO: ${{ inputs.template_iso }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          ./bmcprovision-linux-amd64 run \
+            --csv hosts.csv --secrets secrets.yaml \
+            --iso-template "$TEMPLATE_ISO" \
+            --iso-dir iso --iso-base-url https://10.0.21.100:18443 \
+            --console-backend ilo-vsp --only "$HOST" \
+            --timeout 50m --log-dir runs
+          RUN=$(ls -t runs | head -1)
+          cp -r "runs/$RUN/$HOST" "$GITHUB_WORKSPACE/out/"
+          python3 - "$GITHUB_WORKSPACE/out/report.json" <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          print(json.dumps(d, indent=2))
+          if not (d.get("status") == "success" and d.get("verified") is True):
+              raise SystemExit("Flash did not finish with success verified=true")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: install-${{ inputs.host }}
+          path: out/
+          if-no-files-found: warn
