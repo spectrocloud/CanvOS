@@ -60,7 +60,7 @@ jobs:
           p = "/tmp/bmcprov-static4-config.yaml"
           d = yaml.safe_load(open(p))
           net = d["stylus"]["site"]["network"]
-          net["nameserver"] = "10.0.21.5,10.0.21.6"
+          net["nameserver"] = "10.0.21.5 10.0.21.6"
           net["dnsSearch"] = ["eng.ai-metal.spectrodemos.com"]
           for nic in ("enP1s3f0np0", "enP1s3f1np1"):
               net["interfaces"][nic].pop("nameserver", None)
