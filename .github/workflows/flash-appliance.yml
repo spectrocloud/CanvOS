@@ -42,13 +42,13 @@ jobs:
     runs-on: [self-hosted, bmc-lab]
     timeout-minutes: 15
     steps:
-      - name: Prepare static4 template with global DNS
+      - name: Prepare static4 template with global and per-NIC DNS
         working-directory: /home/ubuntu/bmcprov
         env:
           TEMPLATE_ISO: ${{ inputs.template_iso }}
         run: |
           set -euo pipefail
-          if [ "$TEMPLATE_ISO" = "template/palette-ai-launchpad-slim-1.4-rc-static4.iso" ] && [ ! -f "$TEMPLATE_ISO" ]; then
+          if [ "$TEMPLATE_ISO" = "template/palette-ai-launchpad-slim-1.4-rc-static4.iso" ]; then
             SRC=template/palette-ai-launchpad-slim-1.4-rc-static3.iso
             if [ ! -f "$SRC" ]; then
               echo "Missing $SRC; cannot build static4 template" >&2
@@ -62,8 +62,8 @@ jobs:
           net = d["stylus"]["site"]["network"]
           net["nameserver"] = "10.0.21.5 10.0.21.6"
           net["dnsSearch"] = ["eng.ai-metal.spectrodemos.com"]
-          for nic in ("enP1s3f0np0", "enP1s3f1np1"):
-              net["interfaces"][nic].pop("nameserver", None)
+          net["interfaces"]["enP1s3f0np0"]["nameserver"] = "10.0.21.5"
+          net["interfaces"]["enP1s3f1np1"]["nameserver"] = "10.0.21.6"
           yaml.safe_dump(d, open(p, "w"), sort_keys=False)
           PY
             xorriso -indev "$SRC" -outdev "$TEMPLATE_ISO" \
