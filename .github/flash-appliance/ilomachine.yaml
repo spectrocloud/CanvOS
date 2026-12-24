@@ -1,0 +1,71 @@
+# Appliance hosts that the flash-appliance workflow can provision.
+# Non-secret only. BMC/iLO credentials stay in /home/ubuntu/bmcprov/secrets.yaml
+# on eng-jumphost-1, and the admin password hash comes from the CanvOS
+# repository secret FLASH_ADMIN_PASSWORD_HASH.
+
+defaults:
+  model: "HPE ProLiant Compute DL380a Gen12"
+  credential_ref: lab-bmc
+  console_backend: ilo-vsp
+  gpu_flavor: nvidia
+  bmc_port: 443
+  wipe_disks: "yes"
+  gateway: 10.0.21.254
+  dns_servers: "10.0.21.5 10.0.21.6"
+  dns_search: eng.ai-metal.spectrodemos.com
+  admin:
+    username: admin
+    homedir: /home/admin
+    groups:
+      - admin
+    password_expiry: "2027-12-12"
+    expire: "2027-12-12"
+
+machines:
+  ADR-58:
+    hostname: ail-node-1
+    bmc_host: 10.0.17.207
+    serial: ""                       # fill from iLO / dmidecode before flashing
+    install_disk: /dev/disk/by-id/nvme-HPE_NS204i-u_Gen11_Boot_Controller_PYWWC0A6KLT0VJ
+    vip: 10.0.21.160
+    metallb: 10.0.21.161
+    nic1:
+      name: enP1s3f0np0
+      ipAddress: 10.0.21.158/24
+      nameserver: 10.0.21.5
+    nic2:
+      name: enP1s3f1np1
+      ipAddress: 10.0.21.159/24
+      nameserver: 10.0.21.6
+
+  ADR-59:
+    hostname: ail-node-2
+    bmc_host: 10.0.17.239
+    serial: ""                       # fill from iLO / dmidecode before flashing
+    install_disk: /dev/disk/by-id/nvme-HPE_NS204i-u_Gen11_Boot_Controller_PYWWC0A6KLT0VJ
+    vip: 10.0.21.164
+    metallb: 10.0.21.165
+    nic1:
+      name: enP1s3f0np0
+      ipAddress: 10.0.21.162/24
+      nameserver: 10.0.21.5
+    nic2:
+      name: enP1s3f1np1
+      ipAddress: 10.0.21.163/24
+      nameserver: 10.0.21.6
+
+  ADR-60:
+    hostname: ail-node-3
+    bmc_host: 10.0.17.222
+    serial: 2M2D4600GQ
+    install_disk: /dev/disk/by-id/nvme-HPE_NS204i-u_Gen11_Boot_Controller_PYWWC0A6KLT0VJ
+    vip: 10.0.21.168
+    metallb: 10.0.21.169
+    nic1:
+      name: enP1s3f0np0
+      ipAddress: 10.0.21.166/24
+      nameserver: 10.0.21.5
+    nic2:
+      name: enP1s3f1np1
+      ipAddress: 10.0.21.167/24
+      nameserver: 10.0.21.6
