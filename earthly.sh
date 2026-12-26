@@ -31,11 +31,11 @@ function build_with_proxy() {
         -e HTTP_PROXY="$HTTP_PROXY" \
         -e NO_PROXY="$NO_PROXY" \
         -e no_proxy="$NO_PROXY" \
-        -e EARTHLY_GIT_CONFIG="$gitconfig" \
+        -e EARTH_GIT_CONFIG="$gitconfig" \
         -v "$(pwd)/certs:/usr/local/share/ca-certificates:ro" \
-        -v earthly-tmp:/tmp/earthly:rw \
+        -v earthbuild-tmp:/tmp/earthbuild:rw \
         -p 8372:8372 \
-        "$SPECTRO_PUB_REPO"/third-party/edge/earthly/buildkitd:"$EARTHLY_VERSION"
+        "$EARTHBUILD_BUILDKITD_IMAGE"
     # Update the CA certificates in the container
     docker exec -it earthly-buildkitd update-ca-certificates
 
@@ -45,7 +45,7 @@ function build_with_proxy() {
         -v /var/run/docker.sock:/var/run/docker.sock \
         --rm --env EARTHLY_BUILD_ARGS -t \
         -e GLOBAL_CONFIG="$global_config" \
-        -e EARTHLY_BUILDKIT_HOST=tcp://0.0.0.0:8372 \
+        -e EARTH_BUILDKIT_HOST=tcp://0.0.0.0:8372 \
         -e BUILDKIT_TLS_ENABLED=false \
         -e http_proxy="$HTTP_PROXY" \
         -e https_proxy="$HTTPS_PROXY" \
@@ -57,7 +57,7 @@ function build_with_proxy() {
         -v "$(pwd)":/workspace \
         -v "$(pwd)/certs:/usr/local/share/ca-certificates:ro" \
         --entrypoint /workspace/earthly-entrypoint.sh \
-        "$SPECTRO_PUB_REPO"/third-party/edge/earthly/earthly:"$EARTHLY_VERSION" --allow-privileged "${EARTHLY_SECRET_ARGS[@]}" "$@"
+        "$EARTHBUILD_IMAGE" --allow-privileged "${EARTHLY_SECRET_ARGS[@]}" "$@"
 }
 
 function build_without_proxy() {
@@ -68,7 +68,7 @@ function build_without_proxy() {
     fi
     
     # Run Earthly in Docker to create artifacts  Variables are passed from the .arg file
-    docker run --privileged ${DOCKER_CONFIG_MOUNT:+"$DOCKER_CONFIG_MOUNT"} -v /var/run/docker.sock:/var/run/docker.sock --rm --env EARTHLY_BUILD_ARGS -t -e GLOBAL_CONFIG="$global_config" "${DOCKER_SECRET_ENV[@]}" -v "$(pwd)":/workspace "$SPECTRO_PUB_REPO"/third-party/edge/earthly/earthly:"$EARTHLY_VERSION" --allow-privileged "${EARTHLY_SECRET_ARGS[@]}" "$@"
+    docker run --privileged ${DOCKER_CONFIG_MOUNT:+"$DOCKER_CONFIG_MOUNT"} -v /var/run/docker.sock:/var/run/docker.sock --rm --env EARTHLY_BUILD_ARGS -t -e GLOBAL_CONFIG="$global_config" "${DOCKER_SECRET_ENV[@]}" -v "$(pwd)":/workspace "$EARTHBUILD_IMAGE" --allow-privileged "${EARTHLY_SECRET_ARGS[@]}" "$@"
 }
 
 function print_os_pack() {
@@ -106,7 +106,18 @@ function print_os_pack() {
 global_config="{disable_analytics: true}"
 PE_VERSION=$(git describe --abbrev=0 --tags)
 SPECTRO_PUB_REPO=us-docker.pkg.dev/palette-images
-EARTHLY_VERSION=v0.8.15
+
+# Build engine. EarthBuild is the community-maintained fork of Earthly; upstream
+# Earthly is no longer maintained (Earthly Cloud and Satellites shut down on
+# 2025-07-16). The fork keeps Earthfile syntax and the CLI flags this wrapper
+# uses, so the command surface (`./earthly.sh +target`) is unchanged.
+#
+# The client and daemon images default to Docker Hub. Air-gapped or
+# registry-restricted installs should mirror them and override these variables
+# (see the "Building with private registry" section of the README).
+EARTHBUILD_VERSION="${EARTHBUILD_VERSION:-v0.8.20}"
+EARTHBUILD_IMAGE="${EARTHBUILD_IMAGE:-earthbuild/earthbuild:${EARTHBUILD_VERSION}}"
+EARTHBUILD_BUILDKITD_IMAGE="${EARTHBUILD_BUILDKITD_IMAGE:-earthbuild/buildkitd:${EARTHBUILD_VERSION}}"
 source .arg
 
 # ---------------------------------------------------------------------------
@@ -578,11 +589,11 @@ if [ $? -ne 0 ]; then
     exit 1
 fi
 # Cleanup builder helper images.
-docker rmi "$SPECTRO_PUB_REPO"/third-party/edge/earthly/earthly:"$EARTHLY_VERSION"
+docker rmi "$EARTHBUILD_IMAGE" 2>/dev/null || true
 if [ "$(docker container inspect -f '{{.State.Running}}' earthly-buildkitd)" = "true" ]; then
     docker stop earthly-buildkitd
 fi
-docker rmi "$SPECTRO_PUB_REPO"/third-party/edge/earthly/buildkitd:"$EARTHLY_VERSION" 2>/dev/null
+docker rmi "$EARTHBUILD_BUILDKITD_IMAGE" 2>/dev/null || true
 docker rmi "$ALPINE_IMG"
 
 if [[ "$1" == "+uki-genkey" ]]; then

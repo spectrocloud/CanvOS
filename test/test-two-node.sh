@@ -7,7 +7,7 @@ set -e
 #
 # 1. Install prerequisites:
 #    - docker (https://docs.docker.com/engine/install/)
-#    - earthly (https://earthly.dev/get-earthly)
+#    - earth (https://earthbuild.dev/)
 #    - git (https://github.com/git-guides/install-git)
 #    - govc (https://github.com/vmware/govmomi/blob/main/govc/README.md#installation)
 #      WARNING: govc must be v0.32.0 or greater!
@@ -442,7 +442,7 @@ function update_cluster() {
 
 function build_provider_k3s() {
     echo "Building provider-k3s image..."
-    earthly +build-provider-package \
+    earth +build-provider-package \
         --platform=linux/amd64 \
         --IMAGE_REPOSITORY=${OCI_REGISTRY} \
         --VERSION=${PROVIDER_K3S_HASH}
@@ -451,7 +451,7 @@ function build_provider_k3s() {
 
 function build_stylus_package_and_framework() {
     echo "Building stylus image and stylus framework image..."
-    earthly --allow-privileged +package \
+    earth --allow-privileged +package \
         --platform=linux/amd64 \
         --IMAGE_REPOSITORY=${OCI_REGISTRY} \
         --BASE_IMAGE=quay.io/kairos/core-opensuse-leap:v2.3.2 \
@@ -462,7 +462,7 @@ function build_stylus_package_and_framework() {
 
 function build_canvos() {
     echo "Building provider image & installer ISO..."
-    earthly +build-all-images \
+    earth +build-all-images \
         --ARCH=amd64 \
         --PROVIDER_BASE=${OCI_REGISTRY}/provider-k3s:${PROVIDER_K3S_HASH} \
         --STYLUS_BASE=${OCI_REGISTRY}/stylus-framework-linux-amd64:v0.0.0-${STYLUS_HASH} \
@@ -507,7 +507,7 @@ function build_all() {
 function clean_all() {
     docker images | grep $OCI_REGISTRY | awk '{print $3;}' | xargs docker rmi --force
     docker images | grep palette-installer | awk '{print $3;}' | xargs docker rmi --force
-    earthly prune --reset
+    earth prune --reset
     docker system prune --all --volumes --force
 }
 

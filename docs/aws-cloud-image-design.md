@@ -378,7 +378,7 @@ The AWS credentials must have the following permissions:
 
 ```bash
 # Build AWS cloud image
-earthly -P +aws-cloud-image \
+./earthly.sh +aws-cloud-image \
   --REGION=us-east-1 \
   --S3_BUCKET=my-canvos-images \
   --S3_KEY=canvos-image.raw \
@@ -393,7 +393,7 @@ cat > .secret <<EOF
 AWS_PROFILE=production
 EOF
 
-earthly -P +aws-cloud-image \
+./earthly.sh +aws-cloud-image \
   --REGION=us-east-1 \
   --S3_BUCKET=my-canvos-images \
   --ARCH=amd64
@@ -408,7 +408,7 @@ AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE
 AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
 EOF
 
-earthly -P +aws-cloud-image \
+./earthly.sh +aws-cloud-image \
   --REGION=us-east-1 \
   --S3_BUCKET=my-canvos-images \
   --ARCH=amd64
@@ -418,13 +418,13 @@ earthly -P +aws-cloud-image \
 
 ```bash
 # Step 1: Build installer image
-earthly +iso-image --ARCH=amd64
+./earthly.sh +iso-image --ARCH=amd64
 
 # Step 2: Build cloud image (creates raw file)
-earthly +cloud-image --ARCH=amd64
+./earthly.sh +cloud-image --ARCH=amd64
 
 # Step 3: Convert to AMI
-earthly -P +aws-cloud-image \
+./earthly.sh +aws-cloud-image \
   --REGION=us-east-1 \
   --S3_BUCKET=my-canvos-images \
   --ARCH=amd64
@@ -595,7 +595,7 @@ Enable debug output by checking:
 
 ### 15.1 Related Documentation
 
-- [Earthfile Documentation](https://docs.earthly.dev/)
+- [Earthfile Documentation](https://docs.earthbuild.dev/)
 - [AWS EC2 Import Documentation](https://docs.aws.amazon.com/vm-import/latest/userguide/vmimport.html)
 - [AWS CLI Documentation](https://docs.aws.amazon.com/cli/latest/userguide/)
 - [Kairos/Auroraboot Documentation](https://kairos.io/docs/)
