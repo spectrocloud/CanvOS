@@ -18,6 +18,8 @@
 #   * the NVIDIA kernel modules (nvidia, nvidia-uvm, nvidia-modeset,
 #     nvidia-drm, nvidia-peermem) built with DKMS against the IMAGE kernel
 #   * nouveau blacklist + nvidia module autoload + nvidia-persistenced
+#   * nvidia kept out of the initrd (loads after switch-root via
+#     /etc/modules-load.d/nvidia.conf; see section 12)
 #   * nvidia-fabricmanager + libnvidia-nscq for HGX / NVSwitch systems
 #     (HGX H100/H200, HGX B200, DGX, GB200) -- required for multi-GPU NVLink
 #   * nvidia-imex for GB200 NVL72 multi-node NVLink Sharp (Blackwell)
@@ -81,8 +83,8 @@
 #                               toolkit.enabled=false in the operator).
 #                               Default: false (operator ships it)
 #   NVIDIA_REBUILD_INITRD       "true" to rebuild the initrd so the nouveau
-#                               blacklist takes effect in early boot.
-#                               Default: true
+#                               blacklist and the nvidia omit take effect in
+#                               early boot. Default: true
 #   GPU_MODULE_SIGNING          required | off. Default: required. Secure Boot
 #                               module signing (scripts/sign-kernel-modules.sh).
 #                               required: every DKMS-built module under
@@ -504,16 +506,33 @@ log "Running depmod -a ${KVER} ..."
 depmod -a "${KVER}" || warn "depmod reported an error."
 
 # ---------------------------------------------------------------------------
-# 12. Make sure the initrd honors the nouveau blacklist and does NOT ship
-#     nouveau.ko. The /etc/modprobe.d/blacklist-nouveau.conf we wrote above
+# 12. Make sure the initrd honors the nouveau blacklist, does NOT ship
+#     nouveau.ko, and does NOT ship the NVIDIA driver itself.
+#
+#     nouveau: the /etc/modprobe.d/blacklist-nouveau.conf we wrote above
 #     lives on the rootfs and is only consulted AFTER switchroot; by then
 #     nouveau has already been auto-loaded by initramfs udev on modern
 #     NVIDIA data-center GPUs (Ada/Hopper/Blackwell), where nouveau's GSP-RM
 #     support hangs on device init and stalls udev-settle forever.
 #
-#     Fix: write a dracut.conf.d snippet so BOTH this script's dracut
-#     rebuild AND the later Earthfile-driven dracut rebuild produce an
-#     initrd that (a) omits nouveau entirely and (b) carries the modprobe
+#     nvidia: the image builds a generic initrd (hostonly="no"), so dracut's
+#     kernel-modules-extra copies the DKMS modules from updates/dkms into it.
+#     During initrd coldplug, udev auto-loads nvidia for every GPU
+#     (80-drivers.rules kmod builtin). With driver branch 620 that load never
+#     completes on B200: the udev workers stay stuck, the udev queue never
+#     drains, systemd-udev-settle times out, and immucore / initrd.target
+#     fail -> emergency mode (AIL-1718). The NVIDIA driver is not needed to
+#     mount the rootfs; it loads after switch-root from
+#     /etc/modules-load.d/nvidia.conf (and udev modalias autoload there),
+#     where there is no udev-settle timeout pressure. This mirrors the
+#     amdgpu omit in install-amdgpu-drivers.sh.
+#
+#     dracut matches each omit_drivers entry as an anchored regex against the
+#     module name (underscores, not hyphens), so spell them nvidia_drm etc.
+#
+#     Fix: write dracut.conf.d snippets so BOTH this script's dracut rebuild
+#     AND the later Earthfile-driven dracut rebuild produce an initrd that
+#     (a) omits nouveau and nvidia entirely and (b) carries the modprobe
 #     blacklist file, so initramfs modprobe honors it too.
 # ---------------------------------------------------------------------------
 mkdir -p /etc/dracut.conf.d
@@ -523,15 +542,26 @@ omit_drivers+=" nouveau lbm-nouveau "
 install_items+=" /etc/modprobe.d/blacklist-nouveau.conf "
 EOF
 
+cat > /etc/dracut.conf.d/98-canvos-nvidia-omit.conf <<'EOF'
+# Managed by CanvOS install-nvidia-drivers.sh
+# Keep the NVIDIA stack OUT of the initrd. On multi-GPU Blackwell (B200) the
+# 620 driver's init from initramfs udev stalls the udev queue past
+# systemd-udev-settle's timeout -> emergency mode (AIL-1718). The driver is
+# not needed to mount the rootfs; it loads after switch-root via
+# /etc/modules-load.d/nvidia.conf and udev modalias autoload.
+omit_drivers+=" nvidia nvidia_uvm nvidia_modeset nvidia_drm nvidia_peermem "
+EOF
+
 # ---------------------------------------------------------------------------
-# 12b. Rebuild the initrd so the nouveau blacklist applies in early boot
+# 12b. Rebuild the initrd so the nouveau blacklist and nvidia omit apply in
+#      early boot
 # ---------------------------------------------------------------------------
 if [ "${NVIDIA_REBUILD_INITRD}" = "true" ] && command -v dracut >/dev/null 2>&1; then
     log "Rebuilding initrd for ${KVER} (dracut) ..."
     if dracut -f "/boot/initrd-${KVER}" "${KVER}"; then
         ln -sf "initrd-${KVER}" /boot/initrd
     else
-        warn "dracut initrd rebuild failed; nouveau blacklist still applies post-switchroot."
+        warn "dracut initrd rebuild failed; nouveau blacklist still applies post-switchroot, nvidia may still be in the initrd."
     fi
 elif [ "${NVIDIA_REBUILD_INITRD}" = "true" ] && command -v update-initramfs >/dev/null 2>&1; then
     log "Rebuilding initramfs for ${KVER} (update-initramfs) ..."
