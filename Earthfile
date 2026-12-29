@@ -1472,12 +1472,17 @@ base-image:
 
     # OS == Opensuse
     ELSE IF [ "$OS_DISTRIBUTION" = "opensuse-leap" ] && [ "$ARCH" = "amd64" ]
+        # erofs.ko is in kernel-default-extra; install before the kernel-de* lock matches it.
+        RUN zypper refresh && \
+            version=$(rpm -q --qf '%{VERSION}-%{RELEASE}' kernel-default) && \
+            zypper install -y --no-recommends kernel-default-extra-"${version}"
+
         # Enable or Disable Kernel Updates
         IF [ "$UPDATE_KERNEL" = "false" ]
             RUN zypper al kernel-de*
         END
 
-        RUN zypper refresh && zypper update -y
+        RUN zypper update -y
 
         IF [ -e "/usr/bin/dracut" ]
             RUN --no-cache kernel=$(printf '%s\n' /lib/modules/* | xargs -n1 basename | sort -V | tail -1) && depmod -a "${kernel}"
