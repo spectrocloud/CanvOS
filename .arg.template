@@ -11,6 +11,11 @@ HTTP_PROXY=
 UPDATE_KERNEL=false
 CLUSTERCONFIG=spc.tgz
 CIS_HARDENING=false
+# Keep the default "console=ttyS0" in /etc/cos/bootargs.cfg (console=tty1 is
+# always present). Set to false on platforms with no serial console: writes to
+# an absent or flow-controlled UART stall boot. Model-specific consoles are
+# untouched. See AIL-1718.
+# ENABLE_SERIAL_CONSOLE=false
 EDGE_CUSTOM_CONFIG=.edge-custom-config.yaml
 FORCE_INTERACTIVE_INSTALL=false
 
