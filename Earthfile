@@ -54,6 +54,15 @@ ARG EDGE_CUSTOM_CONFIG=.edge-custom-config.yaml
 ARG ARCH
 ARG DISABLE_SELINUX=true
 ARG CIS_HARDENING=false
+# Keep the default serial console ("console=ttyS0") in /etc/cos/bootargs.cfg.
+# The kernel writes serial-console printk synchronously; when ttyS0 is absent,
+# uninitialized, or held off by hardware flow control, every log line waits on
+# a UART transmit timeout and boot stalls (AIL-1718: on B200/PAIL 1.4.0 early
+# boot overran systemd-udev-settle's timeout and shut down). Set to false on
+# platforms without a serial console: only the bare ttyS0 default is removed,
+# console=tty1 stays, and model-specific consoles set later in setExtraConsole
+# (rpi, Jetson, Thor, DGX Spark) are untouched.
+ARG ENABLE_SERIAL_CONSOLE=true
 # Ubuntu Pro toggle. The token itself is NEVER passed as a build arg.
 # Recommended flow: use the earthly.sh wrapper. Set UBUNTU_PRO_ATTACH=true in
 # .arg (or pass --UBUNTU_PRO_ATTACH=true on the CLI), then run e.g.
@@ -1600,6 +1609,26 @@ base-image:
         RUN if ! grep -Fq "rd.driver.blacklist=nouveau" /etc/cos/bootargs.cfg; then \
                 sed -i 's|\(set baseCmd="[^"]*\)"|\1 rd.driver.blacklist=nouveau modprobe.blacklist=nouveau nouveau.modeset=0"|' /etc/cos/bootargs.cfg; \
             fi
+
+        # Optionally drop the default serial console from the kernel cmdline.
+        #
+        # /etc/cos/bootargs.cfg lives inside the active/passive image and is
+        # sourced by GRUB from the image on every boot, so it has to be changed
+        # here at build time — edits made on a running system do not persist.
+        # setExtraConsole defaults baseExtraConsole to "console=ttyS0";
+        # baseCmd already carries console=tty1. A ttyS0 that is missing,
+        # uninitialized, or blocked by hardware flow control stalls boot on
+        # synchronous serial writes (AIL-1718). Platforms with no serial
+        # console (PAIL) set ENABLE_SERIAL_CONSOLE=false.
+        #
+        # Fail closed if the expected default is still there after the sed.
+        IF [ "$ENABLE_SERIAL_CONSOLE" = "false" ]
+            RUN sed -i 's|^\([[:space:]]*set baseExtraConsole=\)"console=ttyS0"[[:space:]]*$|\1""|' /etc/cos/bootargs.cfg && \
+                if grep -Eq '^[[:space:]]*set baseExtraConsole="console=ttyS0"[[:space:]]*$' /etc/cos/bootargs.cfg; then \
+                    echo "ERROR: ENABLE_SERIAL_CONSOLE=false but console=ttyS0 is still in /etc/cos/bootargs.cfg" >&2; \
+                    exit 1; \
+                fi
+        END
     END
 
 KAIROS_RELEASE:
